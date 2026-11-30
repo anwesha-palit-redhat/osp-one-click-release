@@ -12,26 +12,46 @@ source "${SCRIPTS_DIR}/lib/stage-runner.sh"
 STAGE_NAME='production-release'
 STAGE_REPORT_TITLE='Production Release Stage Report'
 STAGE_REPORT_DIR=release
-STAGE_STEPS=(4.1 4.2 4.3 4.4 4.5 4.6 4.7 4.8 4.9 4.10 4.11 4.12)
+STAGE_STEPS=(4.1 4.2 4.3 4.4 4.5 4.6 4.7 4.8 4.9 4.10 4.11 4.12 4.13 4.14)
 
 ocr_step_title() {
   case "$1" in
     4.1) printf '%s' 'Verify stage releases' ;;
     4.2) printf '%s' 'Core production release' ;;
-    4.3) printf '%s' 'Production CSV update' ;;
-    4.4) printf '%s' 'Merge production CSV PR' ;;
-    4.5) printf '%s' 'Wait for prod bundle snapshot + bundle-core match' ;;
-    4.6) printf '%s' 'Bundle production release' ;;
-    4.7) printf '%s' 'OLM catalog render + index snapshots' ;;
-    4.8) printf '%s' 'Index production releases' ;;
-    4.9) printf '%s' 'CDN production release' ;;
-    4.10) printf '%s' 'Verify image published' ;;
-    4.11) printf '%s' 'List repos for release tag' ;;
-    4.12) printf '%s' 'Push release tags' ;;
+    4.3) printf '%s' 'Optional bundle rebuild' ;;
+    4.4) printf '%s' 'Confirm production CSV PR merged' ;;
+    4.5) printf '%s' 'Confirm bundle-on-push PR merged' ;;
+    4.6) printf '%s' 'Provide production bundle snapshot' ;;
+    4.7) printf '%s' 'Bundle production release' ;;
+    4.8) printf '%s' 'Optional index rebuild' ;;
+    4.9) printf '%s' 'OLM catalog render + index snapshots' ;;
+    4.10) printf '%s' 'Index production releases' ;;
+    4.11) printf '%s' 'CDN production release' ;;
+    4.12) printf '%s' 'Verify image published' ;;
+    4.13) printf '%s' 'List repos for release tag' ;;
+    4.14) printf '%s' 'Push release tags' ;;
   esac
 }
 
 releases_json() { ocr_oc_get releases -o json 2>/dev/null; }
+
+rebuild_choice_file() { printf '%s/.state/prod-%s-rebuild' "${REPORT_BASE}" "$1"; }
+
+# Resolves the pinned stage core snapshot (stage-vars.env, then per-app state).
+resolve_core_snapshot() {
+  local snapshot='' core_app
+  if [[ -f "${REPORT_BASE}/stage-vars.env" ]]; then
+    snapshot=$(grep -m1 '^STAGE_CORE_SNAPSHOT=' "${REPORT_BASE}/stage-vars.env" | cut -d= -f2-) || snapshot=''
+  fi
+  if [[ -z "${snapshot}" ]]; then
+    core_app=$(ocr_oc_get applications.appstudio.redhat.com -o json 2>/dev/null | jq -r --arg mm "${MM_DASHED}" '.items[] | select(.metadata.name|contains("core") and contains($mm)) | .metadata.name' | head -1)
+    if [[ -n "${core_app}" && -f "${REPORT_BASE}/.state/stage-${core_app}-snapshot" ]]; then
+      snapshot=$(<"${REPORT_BASE}/.state/stage-${core_app}-snapshot")
+    fi
+  fi
+  [[ -n "${snapshot}" ]] || return 1
+  printf '%s\n' "${snapshot}"
+}
 
 verify_4_1() {
   ocr_require_konflux || return $?
@@ -100,22 +120,8 @@ verify_release() {
 
 verify_4_2() {
   ocr_require_konflux || return $?
-  local stage_snapshot user_snapshot
-  # Read pinned snapshot from stage-vars.env (written by build step 2.10)
-  stage_snapshot=''
-  if [[ -f "${REPORT_BASE}/stage-vars.env" ]]; then
-    stage_snapshot=$(grep -m1 '^STAGE_CORE_SNAPSHOT=' "${REPORT_BASE}/stage-vars.env" | cut -d= -f2-) || stage_snapshot=''
-    [[ -z "${stage_snapshot}" ]] || printf 'Using STAGE_CORE_SNAPSHOT from stage-vars.env: %s\n' "${stage_snapshot}"
-  fi
-  # Fall back to per-app state file
-  if [[ -z "${stage_snapshot}" ]]; then
-    local core_app
-    core_app=$(ocr_oc_get applications.appstudio.redhat.com -o json 2>/dev/null | jq -r --arg mm "${MM_DASHED}" '.items[] | select(.metadata.name|contains("core") and contains($mm)) | .metadata.name' | head -1)
-    if [[ -n "${core_app}" && -f "${REPORT_BASE}/.state/stage-${core_app}-snapshot" ]]; then
-      stage_snapshot=$(<"${REPORT_BASE}/.state/stage-${core_app}-snapshot")
-    fi
-  fi
-  [[ -n "${stage_snapshot}" ]] || {
+  local stage_snapshot
+  stage_snapshot=$(resolve_core_snapshot) || {
     STEP_DETAILS='succeeded core stage snapshot not found'
     return "${OCR_RC_BLOCKED}"
   }
@@ -123,223 +129,199 @@ verify_4_2() {
   verify_release core cdn "${stage_snapshot}"
 }
 
+# 4.3 — optional bundle rebuild: DONE once the operator has answered the prompt.
 verify_4_3() {
-  local run run_url prs number url pr_created run_error releases core_snapshot core_release_created
-  ocr_workflow_provenance_matches production-csv operator-update-images.yaml production "${RELEASE_BRANCH}" || {
-    STEP_DETAILS='no locally recorded production CSV dispatch; staging or unrelated runs are never accepted'
+  local file
+  file=$(rebuild_choice_file bundle)
+  [[ -s "${file}" ]] || {
+    STEP_DETAILS='no bundle rebuild decision recorded; run execute 4.3 to answer the rebuild prompt'
     return "${OCR_RC_BLOCKED}"
   }
-  run=$(gh run view --repo openshift-pipelines/operator "${RUN_ID}" --json status,conclusion,createdAt,headBranch,url,event 2>"${REPORT_BASE}/.state/gh-error") || {
-    run_error=$(<"${REPORT_BASE}/.state/gh-error")
-    ocr_fail_with_error 'unable to verify recorded production CSV workflow run' "${run_error}"
-    return $?
-  }
-  jq -e --arg branch "${RELEASE_BRANCH}" --arg created "${CREATED_AT}" '.event=="workflow_dispatch" and .headBranch==$branch and .createdAt==$created and .status=="completed" and .conclusion=="success"' <<<"${run}" >/dev/null || {
-    STEP_DETAILS="recorded production CSV run ${RUN_ID} is not a successful dispatch on ${RELEASE_BRANCH}"
-    return "${OCR_RC_BLOCKED}"
-  }
-  ocr_workflow_log_has_environment "${RUN_ID}" production || {
-    STEP_DETAILS="recorded CSV run ${RUN_ID} does not contain verifiable environment=production execution evidence"
-    return "${OCR_RC_BLOCKED}"
-  }
-  run_url=$(jq -r '.url' <<<"${run}")
-  local core_app
-  core_app=$(ocr_oc_get applications.appstudio.redhat.com -o json 2>/dev/null | jq -r --arg mm "${MM_DASHED}" '.items[] | select(.metadata.name|contains("core") and contains($mm)) | .metadata.name' | head -1)
-  if [[ -n "${core_app}" && -f "${REPORT_BASE}/.state/stage-${core_app}-snapshot" ]]; then core_snapshot=$(<"${REPORT_BASE}/.state/stage-${core_app}-snapshot"); else core_snapshot=''; fi
-  releases=$(releases_json) || return "${OCR_RC_BLOCKED}"
-  core_release_created=$(jq -r --arg snap "${core_snapshot}" '[.items[] | select(.spec.snapshot==$snap and (.spec.releasePlan|contains("core") and contains("prod") and (contains("cdn")|not)))
-    | select(any(.status.conditions[]?; .type=="Released" and .status=="True")) | .metadata.creationTimestamp] | sort | last // empty' <<<"${releases}")
-  [[ -n "${core_release_created}" && "${CREATED_AT}" > "${core_release_created}" ]] || {
-    STEP_DETAILS='recorded production CSV dispatch does not follow the verified core production release'
-    return "${OCR_RC_BLOCKED}"
-  }
-  prs=$(gh pr list --repo openshift-pipelines/operator --head "actions/update/operator-update-images-${RELEASE_BRANCH}" \
-    --state all --limit 5 --json number,url,state,mergedAt,createdAt)
-  prs=$(jq --arg created "${CREATED_AT}" '[.[] | select(.createdAt >= $created)] | sort_by(.createdAt) | reverse' <<<"${prs}")
-  number=$(jq -r '.[0].number // empty' <<<"${prs}")
-  url=$(jq -r '.[0].url // empty' <<<"${prs}")
-  local pr_state
-  pr_state=$(jq -r '.[0].state // empty' <<<"${prs}")
-  pr_created=$(jq -r '.[0].createdAt // empty' <<<"${prs}")
-  STEP_DETAILS="production workflow=$([[ -n "${run_url}" ]] && echo success || echo missing); CSV PR=${number:-not found} ${pr_state}"
-  [[ -n "${run_url}" && -n "${number}" ]] || return "${OCR_RC_BLOCKED}"
-  printf '%s\n' "${number}" >"${REPORT_BASE}/.state/production-csv-pr"
-  STEP_LINKS="[operator-update-images](${run_url}), operator [#${number}](${url})"
+  local choice at
+  IFS=$'\t' read -r choice at <"${file}"
+  STEP_DETAILS="bundle rebuild ${choice} at ${at}"
 }
 
-verify_4_4() {
-  local number pr url diff merge_sha error
-  if [[ -f "${REPORT_BASE}/.state/production-csv-pr" ]]; then number=$(<"${REPORT_BASE}/.state/production-csv-pr"); else number=''; fi
-  [[ "${number}" =~ ^[0-9]+$ ]] || number=''
-  [[ -n "${number}" ]] || {
-    STEP_DETAILS='production CSV PR is not merged'
-    return "${OCR_RC_BLOCKED}"
-  }
-  pr=$(gh pr view --repo openshift-pipelines/operator "${number}" --json state,url,mergedAt,mergeCommit 2>"${REPORT_BASE}/.state/gh-error") || {
-    error=$(<"${REPORT_BASE}/.state/gh-error")
-    ocr_fail_with_error 'unable to verify production CSV PR' "${error}"
-    return $?
-  }
-  jq -e '.state=="MERGED" and .mergedAt!=null' <<<"${pr}" >/dev/null || {
-    STEP_DETAILS="production CSV PR #${number} is not merged"
-    return "${OCR_RC_BLOCKED}"
-  }
-  url=$(jq -r '.url' <<<"${pr}")
+# Reads a recorded merged-PR gate file ("repo|number|mergeSha|mergedAt") and
+# re-checks live that the PR is still merged. Echoes "number|mergeSha|mergedAt".
+check_pr_gate() {
+  local state_file=$1 repo number merge_sha merged_at pr live_state
+  [[ -s "${state_file}" ]] || return 1
+  IFS='|' read -r repo number merge_sha merged_at <"${state_file}"
+  [[ "${number}" =~ ^[0-9]+$ ]] || return 1
+  pr=$(gh pr view --repo "${repo}" "${number}" --json state,url,mergedAt,mergeCommit 2>/dev/null) || return 2
+  live_state=$(jq -r '.state // empty' <<<"${pr}")
+  [[ "${live_state}" == MERGED ]] || return 3
+  merged_at=$(jq -r '.mergedAt // empty' <<<"${pr}")
   merge_sha=$(jq -r '.mergeCommit.oid // empty' <<<"${pr}")
-  diff=$(gh pr diff --repo openshift-pipelines/operator "${number}" 2>"${REPORT_BASE}/.state/gh-error") || {
-    error=$(<"${REPORT_BASE}/.state/gh-error")
-    ocr_fail_with_error 'unable to inspect production CSV PR diff' "${error}"
+  printf '%s|%s|%s|%s|%s\n' "${repo}" "${number}" "${merge_sha}" "${merged_at}" "$(jq -r '.url // empty' <<<"${pr}")"
+}
+
+# 4.4 — manual gate: production CSV PR merged.
+verify_4_4() {
+  local record="${REPORT_BASE}/.state/production-csv-pr-record" gate rc=0
+  local repo number merge_sha merged_at url diff prs
+  gate=$(check_pr_gate "${record}") || rc=$?
+  if ((rc != 0)); then
+    # Fall back to auto-detecting a merged CSV PR on the generated head branch.
+    prs=$(gh pr list --repo openshift-pipelines/operator \
+      --head "actions/update/operator-update-images-${RELEASE_BRANCH}" --state merged --limit 5 \
+      --json number,url,mergedAt,mergeCommit 2>/dev/null) || prs='[]'
+    prs=$(jq 'sort_by(.mergedAt) | last // empty' <<<"${prs}")
+    number=$(jq -r '.number // empty' <<<"${prs}")
+    if [[ -z "${number}" ]]; then
+      STEP_DETAILS='production CSV PR is not merged; merge it, then run execute 4.4 to record it'
+      return "${OCR_RC_BLOCKED}"
+    fi
+    merge_sha=$(jq -r '.mergeCommit.oid // empty' <<<"${prs}")
+    merged_at=$(jq -r '.mergedAt // empty' <<<"${prs}")
+    url=$(jq -r '.url // empty' <<<"${prs}")
+    repo=openshift-pipelines/operator
+    printf '%s|%s|%s|%s\n' "${repo}" "${number}" "${merge_sha}" "${merged_at}" >"${record}"
+  else
+    IFS='|' read -r repo number merge_sha merged_at url <<<"${gate}"
+  fi
+  diff=$(gh pr diff --repo "${repo}" "${number}" 2>"${REPORT_BASE}/.state/gh-error") || {
+    ocr_fail_with_error 'unable to inspect production CSV PR diff' "$(<"${REPORT_BASE}/.state/gh-error")"
     return $?
   }
-  if ! ocr_diff_has_only_production_images "${diff}"; then
+  ocr_diff_has_only_production_images "${diff}" || {
     STEP_DETAILS="merged CSV PR #${number} lacks exact production-registry evidence or contains another registry"
     return "${OCR_RC_BLOCKED}"
-  fi
-  STEP_DETAILS="production CSV PR #${number} merged; no staging image additions"
-  STEP_LINKS="operator [#${number}](${url})"
+  }
+  printf '%s\n' "${number}" >"${REPORT_BASE}/.state/production-csv-pr"
   printf '%s\n' "${merge_sha}" >"${REPORT_BASE}/.state/production-csv-merge-sha"
+  STEP_DETAILS="production CSV PR #${number} merged $(ocr_abs_time "${merged_at}"); production images only"
+  STEP_LINKS="operator [#${number}](${url:-https://github.com/${repo}/pull/${number}})"
 }
 
+# 4.5 — manual gate: bundle-on-push PR merged after the CSV PR.
 verify_4_5() {
-  ocr_require_konflux || return $?
-  local apps app snapshot rev head created merge_sha ancestry bundle_app
-  local image_mismatch=''
-  apps=$(ocr_oc_get applications.appstudio.redhat.com -o json)
-  bundle_app=$(jq -r --arg mm "${MM_DASHED}" '.items[] | select(.metadata.name | contains("bundle") and contains($mm)) | .metadata.name' <<<"${apps}" | head -1)
+  local record="${REPORT_BASE}/.state/bundle-on-push-pr-record" gate rc=0
+  local repo number merge_sha merged_at url csv_merged_at csv_sha
+  gate=$(check_pr_gate "${record}") || rc=$?
+  case ${rc} in
+    0) ;;
+    1)
+      STEP_DETAILS='bundle-on-push PR not recorded; merge it, then run execute 4.5 to record it'
+      return "${OCR_RC_BLOCKED}"
+      ;;
+    3)
+      STEP_DETAILS='recorded bundle-on-push PR is no longer merged'
+      return "${OCR_RC_BLOCKED}"
+      ;;
+    *)
+      STEP_DETAILS='unable to verify the recorded bundle-on-push PR'
+      return "${OCR_RC_BLOCKED}"
+      ;;
+  esac
+  IFS='|' read -r repo number merge_sha merged_at url <<<"${gate}"
+  # It must land after the production CSV merge, otherwise it rebuilt the old CSV.
+  if [[ -f "${REPORT_BASE}/.state/production-csv-merge-sha" ]]; then
+    csv_sha=$(<"${REPORT_BASE}/.state/production-csv-merge-sha")
+    csv_merged_at=$(gh api "repos/openshift-pipelines/operator/commits/${csv_sha}" --jq '.commit.committer.date' 2>/dev/null) || csv_merged_at=''
+    if [[ -n "${csv_merged_at}" && ! "${merged_at}" > "${csv_merged_at}" ]]; then
+      STEP_DETAILS="bundle-on-push PR #${number} merged before the production CSV PR; a newer bundle build is required"
+      return "${OCR_RC_BLOCKED}"
+    fi
+  fi
+  printf '%s\n' "${merge_sha}" >"${REPORT_BASE}/.state/bundle-on-push-merge-sha"
+  STEP_DETAILS="bundle-on-push PR #${number} merged $(ocr_abs_time "${merged_at}")"
+  STEP_LINKS="[#${number}](${url:-https://github.com/${repo}/pull/${number}})"
+}
 
-  # Bundle is rebuilt for production — always use latest to find the post-rebuild snapshot
-  snapshot=$(ocr_latest_snapshot "${bundle_app}")
-  [[ -n "${snapshot}" ]] || {
-    STEP_DETAILS='bundle snapshot not found'
+# 4.6 — production bundle snapshot provided; bundle/core image comparison is mandatory.
+verify_4_6() {
+  ocr_require_konflux || return $?
+  local apps bundle_app core_app snapshot rev head created merge_sha ancestry
+  local snap_file="${REPORT_BASE}/.state/user-prod-bundle-snapshot"
+
+  [[ -s "${snap_file}" ]] || {
+    STEP_DETAILS='production bundle snapshot not provided — run execute 4.6 to set it'
     return "${OCR_RC_BLOCKED}"
   }
+  snapshot=$(<"${snap_file}")
+  apps=$(ocr_oc_get applications.appstudio.redhat.com -o json)
+  bundle_app=$(jq -r --arg mm "${MM_DASHED}" '.items[] | select(.metadata.name | contains("bundle") and contains($mm)) | .metadata.name' <<<"${apps}" | head -1)
+  core_app=$(jq -r --arg mm "${MM_DASHED}" '.items[] | select(.metadata.name | contains("core") and contains($mm)) | .metadata.name' <<<"${apps}" | head -1)
 
+  ocr_oc_get snapshot "${snapshot}" -o jsonpath='{.metadata.name}' >/dev/null 2>&1 || {
+    STEP_DETAILS="provided bundle snapshot ${snapshot} no longer exists in Konflux"
+    return "${OCR_RC_BLOCKED}"
+  }
   rev=$(ocr_oc_get snapshot "${snapshot}" -o jsonpath='{.spec.components[0].source.git.revision}')
   created=$(ocr_oc_get snapshot "${snapshot}" -o jsonpath='{.metadata.creationTimestamp}')
   head=$(git ls-remote https://github.com/openshift-pipelines/operator.git "refs/heads/${RELEASE_BRANCH}" | awk '{print $1}')
   STEP_DETAILS="bundle snapshot ${snapshot} ($(ocr_abs_time "${created}")); revision ${rev:0:12}"
+
   if [[ -f "${REPORT_BASE}/.state/production-csv-merge-sha" ]]; then merge_sha=$(<"${REPORT_BASE}/.state/production-csv-merge-sha"); else merge_sha=''; fi
   [[ -n "${merge_sha}" ]] || {
-    STEP_DETAILS+='; production CSV merge provenance missing'
+    STEP_DETAILS+='; production CSV merge provenance missing (step 4.4)'
     return "${OCR_RC_BLOCKED}"
   }
   ancestry=$(gh api "repos/openshift-pipelines/operator/compare/${merge_sha}...${rev}" --jq '.status' 2>/dev/null) || return "${OCR_RC_BLOCKED}"
   [[ "${ancestry}" == ahead || "${ancestry}" == identical ]] || {
-    STEP_DETAILS+='; snapshot predates production CSV merge'
+    STEP_DETAILS+='; snapshot predates the production CSV merge'
     return "${OCR_RC_BLOCKED}"
   }
   ocr_operator_revision_is_generated "${rev}" "${head}" || return "${OCR_RC_BLOCKED}"
 
-  # Verify FBC bundle references the correct core image digest from production
-  local core_app core_snapshot core_image
-  core_app=$(jq -r --arg mm "${MM_DASHED}" '.items[] | select(.metadata.name | contains("core") and contains($mm)) | .metadata.name' <<<"${apps}" | head -1)
-  if [[ -n "${core_app}" ]]; then
-    # Try per-app state file first (written by build stage verify_2_6 / verify_2_10)
-    if [[ -f "${REPORT_BASE}/.state/stage-${core_app}-snapshot" ]]; then
-      core_snapshot=$(<"${REPORT_BASE}/.state/stage-${core_app}-snapshot")
-    fi
-    # Fall back to stage-vars.env if available
-    if [[ -z "${core_snapshot:-}" && -f "${REPORT_BASE}/stage-vars.env" ]]; then
-      core_snapshot=$(grep -m1 '^STAGE_CORE_SNAPSHOT=' "${REPORT_BASE}/stage-vars.env" | cut -d= -f2-) || core_snapshot=''
-    fi
-    if [[ -n "${core_snapshot:-}" ]]; then
-      core_image=$(ocr_snapshot_component_image "${core_snapshot}" 2>/dev/null)
-      if [[ -n "${core_image}" ]]; then
-        if ! ocr_verify_fbc_references_core_image "${rev}" "${core_image}" "bundle"; then
-          image_mismatch+=" bundle"
-        fi
-      fi
-    fi
-  fi
-
-  if [[ -n "${image_mismatch}" ]]; then
-    STEP_DETAILS+="; ⚠ core image digest mismatch:${image_mismatch}"
-  fi
-
-  # Pin the production bundle snapshot for use by verify_4_6/execute_4_6
-  printf '%s\n' "${snapshot}" >"${REPORT_BASE}/.state/prod-4.5-${bundle_app}-snapshot"
-
-  # Bundle-core digest comparison for production
-  local prod_bundle_snap_file="${REPORT_BASE}/.state/user-prod-bundle-snapshot"
-  if [[ -f "${prod_bundle_snap_file}" ]]; then
-    local user_prod_snap core_snap compare_out
-    user_prod_snap=$(<"${prod_bundle_snap_file}")
-    if [[ "${snapshot}" != "${user_prod_snap}" ]]; then
-      STEP_DETAILS+="; prod bundle snapshot changed: verified=${user_prod_snap}, current=${snapshot}; re-run execute 4.5 to re-verify"
-      return "${OCR_RC_BLOCKED}"
-    fi
-    # Resolve core snapshot
-    if [[ -f "${REPORT_BASE}/stage-vars.env" ]]; then
-      core_snap=$(grep -m1 '^STAGE_CORE_SNAPSHOT=' "${REPORT_BASE}/stage-vars.env" | cut -d= -f2-) || core_snap=''
-    fi
-    if [[ -z "${core_snap:-}" && -n "${core_app:-}" && -f "${REPORT_BASE}/.state/stage-${core_app}-snapshot" ]]; then
-      core_snap=$(<"${REPORT_BASE}/.state/stage-${core_app}-snapshot")
-    fi
-    [[ -n "${core_snap:-}" ]] || {
-      STEP_DETAILS+="; core snapshot not found for digest comparison"
-      return "${OCR_RC_BLOCKED}"
-    }
-    printf 'Comparing prod bundle snapshot %s against core snapshot %s\n' "${user_prod_snap}" "${core_snap}"
-    compare_out=$(compare_bundle_core_digests "${user_prod_snap}" "${core_snap}" 2>&1) || {
-      STEP_DETAILS+="; prod bundle-core digest mismatch; ${compare_out}"
-      return "${OCR_RC_BLOCKED}"
-    }
-    STEP_DETAILS+="; prod bundle-core digests verified (${compare_out})"
-  else
-    STEP_DETAILS+="; prod bundle snapshot not yet provided — run execute 4.5 to set it"
-    return "${OCR_RC_BLOCKED}"
-  fi
-}
-
-verify_4_6() {
-  ocr_require_konflux || return $?
-  local apps app snapshot bundle_app
-  apps=$(ocr_oc_get applications.appstudio.redhat.com -o json)
-  bundle_app=$(jq -r --arg mm "${MM_DASHED}" '.items[] | select(.metadata.name|contains("bundle") and contains($mm)) | .metadata.name' <<<"${apps}" | head -1)
-
-  # Use the production-pinned bundle snapshot (saved by verify_4_5)
-  if [[ -f "${REPORT_BASE}/.state/prod-4.5-${bundle_app}-snapshot" ]]; then
-    snapshot=$(<"${REPORT_BASE}/.state/prod-4.5-${bundle_app}-snapshot")
-  else
-    snapshot=$(ocr_latest_snapshot "${bundle_app}")
-  fi
-  [[ -n "${snapshot}" ]] || {
-    STEP_DETAILS='bundle snapshot not found'
+  # Mandatory core/bundle image comparison — blocks on mismatch or missing core.
+  local core_snapshot core_image compare_out
+  core_snapshot=$(resolve_core_snapshot) || {
+    STEP_DETAILS+='; core snapshot not found — cannot compare bundle against core'
     return "${OCR_RC_BLOCKED}"
   }
+  core_image=$(ocr_snapshot_component_image "${core_snapshot}" 2>/dev/null) || core_image=''
+  [[ -n "${core_image}" ]] || {
+    STEP_DETAILS+="; unable to resolve the core image from ${core_snapshot}"
+    return "${OCR_RC_BLOCKED}"
+  }
+  ocr_verify_fbc_references_core_image "${rev}" "${core_image}" "bundle" || {
+    STEP_DETAILS+='; ⚠ bundle FBC does not reference the core image digest'
+    return "${OCR_RC_BLOCKED}"
+  }
+  printf 'Comparing prod bundle snapshot %s against core snapshot %s\n' "${snapshot}" "${core_snapshot}"
+  compare_out=$(compare_bundle_core_digests "${snapshot}" "${core_snapshot}" 2>&1) || {
+    STEP_DETAILS+="; prod bundle-core digest mismatch; ${compare_out}"
+    return "${OCR_RC_BLOCKED}"
+  }
+  STEP_DETAILS+="; prod bundle-core digests verified (${compare_out})"
+  printf '%s\n' "${snapshot}" >"${REPORT_BASE}/.state/prod-4.6-${bundle_app}-snapshot"
+}
 
-  # Re-verify: if user pinned a prod bundle snapshot at step 4.5, ensure it still matches
-  local prod_bundle_snap_file="${REPORT_BASE}/.state/user-prod-bundle-snapshot"
-  if [[ -f "${prod_bundle_snap_file}" ]]; then
-    local pinned_snap core_snap compare_out
-    pinned_snap=$(<"${prod_bundle_snap_file}")
-    if [[ "${snapshot}" != "${pinned_snap}" ]]; then
-      STEP_DETAILS="prod bundle snapshot changed since step 4.5: verified=${pinned_snap}, current=${snapshot}; re-run execute 4.5 to re-verify"
-      return "${OCR_RC_BLOCKED}"
-    fi
-    # Re-run full digest comparison as safety net
-    if [[ -f "${REPORT_BASE}/stage-vars.env" ]]; then
-      core_snap=$(grep -m1 '^STAGE_CORE_SNAPSHOT=' "${REPORT_BASE}/stage-vars.env" | cut -d= -f2-) || core_snap=''
-    fi
-    if [[ -z "${core_snap:-}" ]]; then
-      local core_app
-      core_app=$(jq -r --arg mm "${MM_DASHED}" '.items[] | select(.metadata.name|contains("core") and contains($mm)) | .metadata.name' <<<"${apps}" | head -1)
-      if [[ -n "${core_app}" && -f "${REPORT_BASE}/.state/stage-${core_app}-snapshot" ]]; then
-        core_snap=$(<"${REPORT_BASE}/.state/stage-${core_app}-snapshot")
-      fi
-    fi
-    if [[ -n "${core_snap:-}" ]]; then
-      compare_out=$(compare_bundle_core_digests "${pinned_snap}" "${core_snap}" 2>&1) || {
-        STEP_DETAILS="prod bundle-core digest mismatch at step 4.6; ${compare_out}; re-run execute 4.5"
-        return "${OCR_RC_BLOCKED}"
-      }
-    fi
+# 4.7 — bundle production release against the snapshot pinned at 4.6.
+verify_4_7() {
+  ocr_require_konflux || return $?
+  local apps bundle_app snapshot
+  apps=$(ocr_oc_get applications.appstudio.redhat.com -o json)
+  bundle_app=$(jq -r --arg mm "${MM_DASHED}" '.items[] | select(.metadata.name|contains("bundle") and contains($mm)) | .metadata.name' <<<"${apps}" | head -1)
+  if [[ -f "${REPORT_BASE}/.state/prod-4.6-${bundle_app}-snapshot" ]]; then
+    snapshot=$(<"${REPORT_BASE}/.state/prod-4.6-${bundle_app}-snapshot")
+  elif [[ -s "${REPORT_BASE}/.state/user-prod-bundle-snapshot" ]]; then
+    snapshot=$(<"${REPORT_BASE}/.state/user-prod-bundle-snapshot")
+  else
+    STEP_DETAILS='no production bundle snapshot pinned; complete step 4.6 first'
+    return "${OCR_RC_BLOCKED}"
   fi
-
   verify_release bundle '' "${snapshot}"
 }
 
-verify_4_7() {
+# 4.8 — optional index rebuild: DONE once the operator has answered the prompt.
+verify_4_8() {
+  local file
+  file=$(rebuild_choice_file index)
+  [[ -s "${file}" ]] || {
+    STEP_DETAILS='no index rebuild decision recorded; run execute 4.8 to answer the rebuild prompt'
+    return "${OCR_RC_BLOCKED}"
+  }
+  local choice at
+  IFS=$'\t' read -r choice at <"${file}"
+  STEP_DETAILS="index rebuild ${choice} at ${at}"
+}
+
+# 4.9 — production OLM catalog render + index snapshots.
+verify_4_9() {
   ocr_require_konflux || return $?
   local run run_url apps app snapshot rev created checked=0 stale=0 old=0 error releases bundle_release_created
   local state_file number recorded_head recorded_commit_at pr pr_url pr_state head_oid merged_at merge_sha diff ancestry release_stage commit
@@ -370,7 +352,7 @@ verify_4_7() {
         created=$(ocr_oc_get snapshot "${snapshot}" -o jsonpath='{.metadata.creationTimestamp}')
         if ocr_operator_release_stage_at "${rev}"; then release_stage=production; else release_stage=unknown; fi
         if [[ "${release_stage}" == production && "${created}" > "${render_created}" ]]; then
-          printf '%s\n' "${snapshot}" >"${REPORT_BASE}/.state/prod-4.7-${app}-snapshot"
+          printf '%s\n' "${snapshot}" >"${REPORT_BASE}/.state/prod-4.9-${app}-snapshot"
         else
           ((skip_stale += 1))
         fi
@@ -452,7 +434,7 @@ verify_4_7() {
   : >"${REPORT_BASE}/.state/production-index-snapshots.tsv"
   while IFS= read -r app; do
     ocr_index_app_selected "${app}" || continue
-    # Index is rebuilt for production — always use latest to find the post-rebuild snapshot
+    # Index may be rebuilt for production — always use latest to find the post-rebuild snapshot
     snapshot=$(ocr_latest_snapshot "${app}")
     [[ -n "${snapshot}" ]] || continue
     ((checked += 1))
@@ -466,8 +448,8 @@ verify_4_7() {
     local snapshot_status="STALE"
     if [[ ("${ancestry}" == ahead || "${ancestry}" == identical) && "${release_stage}" == production && "${snapshot_created}" > "${merged_at}" ]]; then
       snapshot_status="CURRENT"
-      # Pin the production index snapshot for use by verify_4_8/execute_4_8
-      printf '%s\n' "${snapshot}" >"${REPORT_BASE}/.state/prod-4.7-${app}-snapshot"
+      # Pin the production index snapshot for use by step 4.10
+      printf '%s\n' "${snapshot}" >"${REPORT_BASE}/.state/prod-4.9-${app}-snapshot"
     fi
     printf '%s\t%s\t%s\t%s\t%s\n' "${app}" "${snapshot}" "${rev}" "${snapshot_created}" "${snapshot_status}" >>"${REPORT_BASE}/.state/production-index-snapshots.tsv"
   done < <(jq -r --arg mm "${MM_DASHED}" '.items[] | select(.metadata.name | contains("index") and contains($mm)) | .metadata.name' <<<"${apps}" | sort)
@@ -476,16 +458,17 @@ verify_4_7() {
   ((checked > 0 && stale == 0 && old == 0)) || return "${OCR_RC_BLOCKED}"
 }
 
-verify_4_8() {
+# 4.10 — index production releases.
+verify_4_10() {
   ocr_require_konflux || return $?
   local apps releases app snapshot total=0 succeeded=0 status
   apps=$(ocr_oc_get applications.appstudio.redhat.com -o json)
   releases=$(releases_json)
   while IFS= read -r app; do
     ocr_index_app_selected "${app}" || continue
-    # Use the production-pinned index snapshot (saved by verify_4_7)
-    if [[ -f "${REPORT_BASE}/.state/prod-4.7-${app}-snapshot" ]]; then
-      snapshot=$(<"${REPORT_BASE}/.state/prod-4.7-${app}-snapshot")
+    # Use the production-pinned index snapshot (saved by step 4.9)
+    if [[ -f "${REPORT_BASE}/.state/prod-4.9-${app}-snapshot" ]]; then
+      snapshot=$(<"${REPORT_BASE}/.state/prod-4.9-${app}-snapshot")
     else
       snapshot=$(ocr_latest_snapshot "${app}")
     fi
@@ -500,7 +483,8 @@ verify_4_8() {
   ((total > 0 && succeeded == total)) || return "${OCR_RC_BLOCKED}"
 }
 
-verify_4_9() {
+# 4.11 — CDN production release.
+verify_4_11() {
   ocr_require_konflux || return $?
   local snapshot data
   data=$(releases_json) || return "${OCR_RC_BLOCKED}"
@@ -512,7 +496,8 @@ verify_4_9() {
   verify_release cdn '' "${snapshot}"
 }
 
-verify_4_10() {
+# 4.12 — verify image published.
+verify_4_12() {
   local image="registry.redhat.io/openshift-pipelines/pipelines-operator-bundle:v${VERSION}"
   local state_file="${REPORT_BASE}/.state/published-bundle-image.tsv"
   local inspect digest digest_short created
@@ -544,24 +529,13 @@ verify_4_10() {
   fi
 }
 
-verify_4_11() {
+# 4.13 — list repos for release tag.
+verify_4_13() {
   ocr_require_konflux || return $?
   local snapshot components repo rev tag_ref total=0 tagged=0
   local state_file="${REPORT_BASE}/.state/release-tag-repos.tsv"
 
-  # Use the pinned core snapshot
-  snapshot=''
-  if [[ -f "${REPORT_BASE}/stage-vars.env" ]]; then
-    snapshot=$(grep -m1 '^STAGE_CORE_SNAPSHOT=' "${REPORT_BASE}/stage-vars.env" | cut -d= -f2-) || snapshot=''
-  fi
-  if [[ -z "${snapshot}" ]]; then
-    local core_app
-    core_app=$(ocr_oc_get applications.appstudio.redhat.com -o json 2>/dev/null | jq -r --arg mm "${MM_DASHED}" '.items[] | select(.metadata.name|contains("core") and contains($mm)) | .metadata.name' | head -1)
-    if [[ -n "${core_app}" && -f "${REPORT_BASE}/.state/stage-${core_app}-snapshot" ]]; then
-      snapshot=$(<"${REPORT_BASE}/.state/stage-${core_app}-snapshot")
-    fi
-  fi
-  [[ -n "${snapshot}" ]] || {
+  snapshot=$(resolve_core_snapshot) || {
     STEP_DETAILS='core snapshot not found'
     return "${OCR_RC_BLOCKED}"
   }
@@ -601,10 +575,11 @@ for repo, rev in sorted(repos.items()):
   # This step always passes — it just lists repos for confirmation
 }
 
-verify_4_12() {
+# 4.14 — push release tags.
+verify_4_14() {
   local state_file="${REPORT_BASE}/.state/release-tag-repos.tsv"
   [[ -s "${state_file}" ]] || {
-    STEP_DETAILS='repo list not found; run step 4.11 first'
+    STEP_DETAILS='repo list not found; run step 4.13 first'
     return "${OCR_RC_BLOCKED}"
   }
   local repo rev tag_exists total=0 tagged=0
@@ -625,6 +600,7 @@ ocr_verify_step() {
     4.1) verify_4_1 ;; 4.2) verify_4_2 ;; 4.3) verify_4_3 ;; 4.4) verify_4_4 ;;
     4.5) verify_4_5 ;; 4.6) verify_4_6 ;; 4.7) verify_4_7 ;; 4.8) verify_4_8 ;;
     4.9) verify_4_9 ;; 4.10) verify_4_10 ;; 4.11) verify_4_11 ;; 4.12) verify_4_12 ;;
+    4.13) verify_4_13 ;; 4.14) verify_4_14 ;;
   esac
 }
 
@@ -635,6 +611,12 @@ ocr_report_stage_details() {
     printf '\n## Stage Release Prerequisites\n\n| Application | Release Plan | Snapshot | Status |\n|-------------|--------------|----------|--------|\n'
     while IFS=$'\t' read -r app rp snapshot status; do printf '| %s | %s | %s | %s |\n' "${app}" "${rp:-—}" "${snapshot:-—}" "${status}"; done <"${file}"
   fi
+  local bundle_choice index_choice
+  bundle_choice=$([[ -s "$(rebuild_choice_file bundle)" ]] && tr '\t' ' ' <"$(rebuild_choice_file bundle)" || printf 'not decided')
+  index_choice=$([[ -s "$(rebuild_choice_file index)" ]] && tr '\t' ' ' <"$(rebuild_choice_file index)" || printf 'not decided')
+  printf '\n## Optional Rebuilds\n\n| Rebuild | Decision |\n|---------|----------|\n'
+  printf '| bundle (4.3) | %s |\n' "${bundle_choice}"
+  printf '| index (4.8) | %s |\n' "${index_choice}"
   file="${REPORT_BASE}/.state/production-index-snapshots.tsv"
   if [[ -s "${file}" ]]; then
     printf '\n## Production Index Snapshots\n\n| Application | Snapshot | Revision | Created | Status |\n|-------------|----------|----------|---------|--------|\n'

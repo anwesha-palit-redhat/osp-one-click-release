@@ -412,7 +412,7 @@ if grep -R 'report-secret' "${OCR_REPORT_ROOT}/1.21/1.21.3/config"; then fail 'r
 unset GITHUB_TOKEN
 
 if grep -q 'assist|tekton-assist|openshift-pipelines/tekton-assist' "${SCRIPTS_DIR}/config/verify.sh" && grep -q 'Product Version Metadata' "${SCRIPTS_DIR}/config/verify.sh"; then pass 'config parity covers assist and all product metadata'; else fail 'config parity covers assist and all product metadata'; fi
-if grep -q 'stage-core-snapshot' "${SCRIPTS_DIR}/production-release/execute.sh" && grep -q 'no locally recorded production CSV dispatch' "${SCRIPTS_DIR}/production-release/verify.sh"; then pass 'production uses pinned stage snapshot and recorded production-only evidence'; else fail 'production uses pinned stage snapshot and recorded production-only evidence'; fi
+if grep -q 'stage-core-snapshot' "${SCRIPTS_DIR}/production-release/execute.sh" && grep -q 'no locally recorded production render dispatch' "${SCRIPTS_DIR}/production-release/verify.sh"; then pass 'production uses pinned stage snapshot and recorded production-only evidence'; else fail 'production uses pinned stage snapshot and recorded production-only evidence'; fi
 if grep -q "manifest/\${manifest_dir}" "${SCRIPTS_DIR}/lib/report.sh" && grep -q 'Index Image Evidence' "${SCRIPTS_DIR}/lib/report.sh"; then pass 'reports retain scoped manifest metadata and image source/target evidence'; else fail 'reports retain scoped manifest metadata and image source/target evidence'; fi
 
 : >"${OCR_TEST_COMMAND_LOG}"
