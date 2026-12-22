@@ -22,8 +22,9 @@ OCR=release-scripts/one-click-release.sh
 ./release-scripts/merge-all-prs.sh 1.24
 
 # 5. Run Jira audit
+source .env
 cd jira-scripts
-go run cmd/audit/main.go 1.25.0
+./cmd/audit-snapshot.sh <core-snapshot> 1.23.6
 ```
 
 ## Repository Structure
