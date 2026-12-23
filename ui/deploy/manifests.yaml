@@ -1,0 +1,75 @@
+---
+# Reports and .state survive pod restarts and token refreshes. Without this the
+# stage state the scripts rely on (BLOCKING_STEP, pinned snapshots, extracted
+# IIB digests) would be lost every rollout.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: release-reports
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: release-ui
+  labels: {app: release-ui}
+spec:
+  replicas: 1
+  # Sessions live in memory in one pod, so never run two at once and never
+  # leave an old pod serving while a new one starts.
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: release-ui}
+  template:
+    metadata:
+      labels: {app: release-ui}
+    spec:
+      containers:
+        - name: release-ui
+          image: IMAGE_PLACEHOLDER
+          imagePullPolicy: Always
+          ports:
+            - {containerPort: 8080, name: http}
+          # Every credential comes from the Secret. None of them is ever sent
+          # to the browser — the browser only names the command to run.
+          envFrom:
+            - secretRef: {name: release-env}
+          env:
+            - {name: OCR_REPO_ROOT, value: /app/repo}
+            - {name: OCR_REPORT_ROOT, value: /data/reports}
+          volumeMounts:
+            - {name: reports, mountPath: /data/reports}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits:   {cpu: "2",  memory: 2Gi}
+          readinessProbe:
+            httpGet: {path: /, port: 8080}
+            initialDelaySeconds: 3
+            periodSeconds: 10
+      volumes:
+        - name: reports
+          persistentVolumeClaim: {claimName: release-reports}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: release-ui
+spec:
+  selector: {app: release-ui}
+  ports:
+    - {port: 8080, targetPort: 8080, name: http}
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: release-ui
+spec:
+  to: {kind: Service, name: release-ui}
+  port: {targetPort: http}
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect

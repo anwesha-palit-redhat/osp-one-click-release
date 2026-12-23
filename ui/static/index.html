@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OSP One-Click Release</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div id="login" class="login">
+  <form id="login-form" class="login-box">
+    <h1>OSP Release</h1>
+    <p class="muted">Paste the API token printed by <code>deploy.sh</code>.</p>
+    <input id="token" type="password" placeholder="API token" autocomplete="current-password" required>
+    <button type="submit">Sign in</button>
+    <p id="login-error" class="error" hidden>Invalid token.</p>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <header>
+    <h1>OSP One-Click Release</h1>
+    <div class="controls">
+      <label for="version">Release</label>
+      <input id="version" list="versions" placeholder="1.24.5" size="10">
+      <datalist id="versions"></datalist>
+      <button id="refresh" class="ghost">Refresh status</button>
+    </div>
+  </header>
+
+  <nav id="tabs" class="tabs"></nav>
+
+  <main>
+    <section id="stage-panel">
+      <div class="stage-actions">
+        <button id="verify-stage">Verify stage</button>
+        <button id="verify-all" class="ghost">Verify config + build + image-copy</button>
+        <button id="execute-stage" class="danger">Execute next blocked step</button>
+        <button id="run-through" class="ghost">Run through this stage</button>
+      </div>
+      <p id="stage-note" class="note" hidden></p>
+      <table id="steps">
+        <thead>
+          <tr><th>Step</th><th>Title</th><th>Status</th><th>Details</th><th></th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+      <p id="report-line" class="muted"></p>
+    </section>
+
+    <section id="console-panel">
+      <div class="console-head">
+        <span id="console-title">Console</span>
+        <span id="console-status" class="badge idle">idle</span>
+        <button id="cancel" class="ghost small" hidden>Cancel</button>
+      </div>
+      <pre id="console"></pre>
+
+      <div id="prompt" class="prompt" hidden>
+        <div id="prompt-text" class="prompt-text"></div>
+        <div id="prompt-actions" class="prompt-actions"></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+# Never let credentials or local state into the image.
+.env
+.env.*
+!.env.example
+*.kubeconfig
+
+.git
+reports/
+path/
+pr_list.json
+extracted_prs.txt
+.DS_Store
+**/.DS_Store
+.claude/
