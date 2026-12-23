@@ -78,6 +78,45 @@ way.
 Everything else runs in the pod: all of build, all of production-release, all of
 base-image-update, and 10 of 13 config steps.
 
+## Where release state lives
+
+Reports and `.state/` are kept in a **private** repository, one branch per
+release — `release/1.24.5` in
+<https://github.com/anwesha-palit-redhat/osp-release-reports>.
+
+This is not cosmetic. `.state/stage-core-snapshot` and the `user-prod-*-snapshot`
+files are written during build and read by `production-release/verify.sh` to
+confirm what you actually released. The cluster is ephemeral, so a PVC alone
+would lose them mid-release; and the steps that must run on a laptop need the
+same state the pod has.
+
+The PVC is still used — as the working checkout.
+
+| When | What happens |
+|---|---|
+| before any run | pod checks out `release/<version>`, taking anything a laptop pushed |
+| after any run | pod commits and pushes the reports and state it produced |
+| local step | `ocr-local.sh` pulls, runs, then commits and pushes |
+
+Conflicts are never auto-resolved. On a rebase conflict both the pod and
+`ocr-local.sh` stop and tell you, because last-writer-wins on a pinned
+production snapshot is exactly the failure to avoid. In practice collisions
+are unlikely: the local-only steps write `step-1-12-*` and `product-listing`,
+which nothing else touches.
+
+Point it somewhere else with `OCR_STATE_REPO`. Leave it unset and the UI falls
+back to PVC-only, which it logs loudly at startup.
+
+### Running a local step
+
+```bash
+./ui/deploy/ocr-local.sh verify  1.24.5 --stage config --step 1.5
+./ui/deploy/ocr-local.sh execute 1.24.5 --stage config --step 1.6
+```
+
+Same arguments you would pass to `one-click-release.sh`. The wrapper handles
+the pull and push; the release script itself is unchanged and unaware.
+
 ## Approvals
 
 Approval prompts are not bypassed. The UI recognises each prompt the scripts

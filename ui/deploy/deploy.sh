@@ -46,6 +46,10 @@ ENV_TMP=$(mktemp)
 trap 'rm -f "${ENV_TMP}"' EXIT
 sed -E 's/^[[:space:]]*export[[:space:]]+//; s/^([A-Za-z_][A-Za-z0-9_]*)="(.*)"$/\1=\2/' \
   "${REPO_ROOT}/.env" >"${ENV_TMP}"
+# A .env without a trailing newline would otherwise splice the token onto the
+# last variable, corrupting it and losing OCR_API_TOKEN. Blank lines are
+# ignored by --from-env-file, so adding one unconditionally is safe.
+printf '\n' >>"${ENV_TMP}"
 printf 'OCR_API_TOKEN=%s\n' "${API_TOKEN}" >>"${ENV_TMP}"
 
 oc create secret generic release-env --from-env-file="${ENV_TMP}" \
@@ -65,7 +69,9 @@ oc start-build "${APP}" --from-dir="${REPO_ROOT}" --follow
 
 # --- deploy -----------------------------------------------------------------
 IMAGE="image-registry.openshift-image-registry.svc:5000/${NAMESPACE}/${APP}:latest"
-sed "s|IMAGE_PLACEHOLDER|${IMAGE}|" "${DEPLOY_DIR}/manifests.yaml" | oc apply -f - >/dev/null
+STATE_REPO=${OCR_STATE_REPO:-https://github.com/anwesha-palit-redhat/osp-release-reports.git}
+sed -e "s|IMAGE_PLACEHOLDER|${IMAGE}|" -e "s|STATE_REPO_PLACEHOLDER|${STATE_REPO}|" \
+  "${DEPLOY_DIR}/manifests.yaml" | oc apply -f - >/dev/null
 
 oc rollout restart "deployment/${APP}" >/dev/null
 oc rollout status "deployment/${APP}" --timeout=180s

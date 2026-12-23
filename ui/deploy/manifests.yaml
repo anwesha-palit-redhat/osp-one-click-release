@@ -41,6 +41,9 @@ spec:
           env:
             - {name: OCR_REPO_ROOT, value: /app/repo}
             - {name: OCR_REPORT_ROOT, value: /data/reports}
+            # Private repo holding reports and .state, one branch per release.
+            # Without it the PVC is the only copy and dies with the cluster.
+            - {name: OCR_STATE_REPO, value: STATE_REPO_PLACEHOLDER}
           volumeMounts:
             - {name: reports, mountPath: /data/reports}
           resources:

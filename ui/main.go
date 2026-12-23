@@ -22,6 +22,7 @@ type Server struct {
 	repoRoot   string
 	reportRoot string
 	token      string
+	state      *StateRepo // nil when OCR_STATE_REPO is unset
 
 	mu       sync.Mutex
 	sessions map[string]*Session
@@ -31,7 +32,7 @@ func main() {
 	srv := &Server{
 		repoRoot:   envOr("OCR_REPO_ROOT", "/app/repo"),
 		reportRoot: envOr("OCR_REPORT_ROOT", "/data/reports"),
-		token:      os.Getenv("OCR_API_TOKEN"),
+		token:      strings.TrimSpace(os.Getenv("OCR_API_TOKEN")),
 		sessions:   map[string]*Session{},
 	}
 	if srv.token == "" {
@@ -39,6 +40,19 @@ func main() {
 	}
 	if err := os.MkdirAll(srv.reportRoot, 0o755); err != nil {
 		log.Fatalf("cannot create report root %s: %v", srv.reportRoot, err)
+	}
+
+	// The report root doubles as the state repository checkout when one is
+	// configured, so reports and .state are versioned per release.
+	if srv.state = newStateRepo(srv.reportRoot); srv.state != nil {
+		if err := srv.state.ensure(); err != nil {
+			log.Printf("warning: state repo unavailable, running PVC-only: %v", err)
+			srv.state = nil
+		} else {
+			log.Printf("state repo: %s", srv.state.URL)
+		}
+	} else {
+		log.Printf("OCR_STATE_REPO unset — state stays on the PVC and is lost with the cluster")
 	}
 
 	sub, err := fs.Sub(staticFS, "static")
@@ -49,7 +63,14 @@ func main() {
 	mux := http.NewServeMux()
 	// The shell is public so the login form can render; every API route below
 	// is gated, so an unauthenticated visitor can see nothing but the form.
-	mux.Handle("/", http.FileServer(http.FS(sub)))
+	//
+	// no-store because the image is rebuilt in place on the same URL: a cached
+	// app.js from a previous deploy would otherwise keep running indefinitely.
+	files := http.FileServer(http.FS(sub))
+	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store, must-revalidate")
+		files.ServeHTTP(w, r)
+	}))
 
 	mux.HandleFunc("/api/login", srv.handleLogin)
 	mux.HandleFunc("/api/config", srv.auth(srv.handleConfig))
@@ -102,7 +123,10 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	if subtle.ConstantTimeCompare([]byte(body.Token), []byte(s.token)) != 1 {
+	// Tokens are copied out of a terminal, so a stray newline or space is the
+	// most likely reason a correct token looks wrong.
+	submitted := strings.TrimSpace(body.Token)
+	if subtle.ConstantTimeCompare([]byte(submitted), []byte(s.token)) != 1 {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -111,7 +135,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	secure := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieName,
-		Value:    body.Token,
+		Value:    submitted,
 		Path:     "/",
 		HttpOnly: true,
 		Secure:   secure,
@@ -278,7 +302,27 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sess, err := startSession(s.repoRoot, s.reportRoot, args, nil)
+	// Pull anything a laptop pushed for this release before running, so the
+	// pod never works from stale state.
+	var onExit func(*Session)
+	if s.state != nil && req.Command != "unfreeze" {
+		if err := s.state.checkout(req.Version); err != nil {
+			http.Error(w, "could not sync release state: "+err.Error(), http.StatusBadGateway)
+			return
+		}
+		version, summary := req.Version, strings.Join(args, " ")
+		onExit = func(sess *Session) {
+			out, err := s.state.publish(version, summary)
+			if err != nil {
+				sess.emit(Event{Type: "out", Data: "\n\n[state] publish FAILED: " + err.Error() + "\n"})
+				log.Printf("session %s: state publish failed: %v", sess.ID, err)
+				return
+			}
+			sess.emit(Event{Type: "out", Data: "\n\n[state] " + out + "\n"})
+		}
+	}
+
+	sess, err := startSession(s.repoRoot, s.reportRoot, args, nil, onExit)
 	if err != nil {
 		http.Error(w, "failed to start: "+err.Error(), http.StatusInternalServerError)
 		return

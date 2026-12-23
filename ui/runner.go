@@ -33,6 +33,8 @@ type Session struct {
 	cmd *exec.Cmd
 	tty *os.File
 
+	onExit func(*Session)
+
 	mu       sync.Mutex
 	buf      []Event
 	subs     map[chan Event]struct{}
@@ -50,7 +52,7 @@ func newID() string {
 
 // start launches one-click-release.sh under a PTY and pumps its output into
 // the session buffer and any subscribers.
-func startSession(repoRoot, reportRoot string, args []string, extraEnv []string) (*Session, error) {
+func startSession(repoRoot, reportRoot string, args []string, extraEnv []string, onExit func(*Session)) (*Session, error) {
 	script := repoRoot + "/release-scripts/one-click-release.sh"
 	cmd := exec.Command(script, args...)
 	cmd.Dir = repoRoot
@@ -77,6 +79,7 @@ func startSession(repoRoot, reportRoot string, args []string, extraEnv []string)
 		cmd:     cmd,
 		tty:     tty,
 		subs:    map[chan Event]struct{}{},
+		onExit:  onExit,
 	}
 
 	go s.pump()
@@ -104,6 +107,12 @@ func (s *Session) pump() {
 		}
 	}
 	_ = s.tty.Close()
+
+	// Runs before the session is marked done so the hook can still emit
+	// output — state publishing reports its result into the same console.
+	if s.onExit != nil {
+		s.onExit(s)
+	}
 
 	s.mu.Lock()
 	s.done = true

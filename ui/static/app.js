@@ -45,13 +45,25 @@ function showLogin() {
 
 $('login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  $('login-error').hidden = true;
+  const err = $('login-error');
+  err.hidden = true;
   try {
-    await api('/api/login', { method: 'POST', body: JSON.stringify({ token: $('token').value }) });
+    // Trim here too: the token is copied out of a terminal and a trailing
+    // newline is the usual reason a correct token appears to be rejected.
+    const token = $('token').value.trim();
+    const res = await fetch('/api/login', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+    });
+    if (res.status === 401) throw new Error('Invalid token.');
+    if (!res.ok) throw new Error(`Sign-in failed (HTTP ${res.status}).`);
     $('token').value = '';
     await boot();
-  } catch {
-    $('login-error').hidden = false;
+  } catch (e) {
+    err.textContent = e.message || 'Sign-in failed.';
+    err.hidden = false;
   }
 });
 

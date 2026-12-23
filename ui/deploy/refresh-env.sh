@@ -29,6 +29,8 @@ ENV_TMP=$(mktemp)
 trap 'rm -f "${ENV_TMP}"' EXIT
 sed -E 's/^[[:space:]]*export[[:space:]]+//; s/^([A-Za-z_][A-Za-z0-9_]*)="(.*)"$/\1=\2/' \
   "${REPO_ROOT}/.env" >"${ENV_TMP}"
+# See deploy.sh: guard against a .env with no trailing newline.
+printf '\n' >>"${ENV_TMP}"
 printf 'OCR_API_TOKEN=%s\n' "${API_TOKEN}" >>"${ENV_TMP}"
 
 oc -n "${NAMESPACE}" create secret generic release-env --from-env-file="${ENV_TMP}" \
