@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# start-release — bring up the click-driven release UI on the current cluster.
+#
+# A short alias for ui/deploy/deploy.sh. Run it after `oc login` to a ROSA
+# cluster; it builds in-cluster, wires up credentials from .env, and prints the
+# URL and sign-in token.
+#
+#   oc login https://api.<cluster>:443 --username cluster-admin --password <pw>
+#   ./start-release                 # namespace osp-release-ui
+#   ./start-release my-namespace    # somewhere else
+#
+# Re-run it any time to roll out changes. To refresh only the 8-hour cluster
+# credentials, use ui/deploy/refresh-env.sh instead — it skips the rebuild.
+set -euo pipefail
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+exec "${HERE}/ui/deploy/deploy.sh" "$@"

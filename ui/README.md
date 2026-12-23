@@ -39,8 +39,12 @@ there is no second copy of the step list to keep in sync.
 
 ```bash
 oc login <cluster>
-./ui/deploy/deploy.sh            # defaults to namespace osp-release-ui
+./start-release                  # alias for ui/deploy/deploy.sh
+./start-release my-namespace     # defaults to osp-release-ui
 ```
+
+New here? [GETTING-STARTED.md](GETTING-STARTED.md) walks through a full release
+cycle instead.
 
 It builds in-cluster from your working tree (no external registry), creates the
 `release-env` Secret from your `.env`, and prints the URL and a generated API

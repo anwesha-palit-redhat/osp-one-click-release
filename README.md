@@ -2,6 +2,25 @@
 
 Scripts and tools for automating OpenShift Pipelines release lifecycle — from base image updates through production release, plus Jira audit and release tracking.
 
+## Two ways to drive a release
+
+| | |
+|---|---|
+| **Click** | A web UI on an OpenShift cluster — step grid, live output, approvals as buttons. Start with [`ui/GETTING-STARTED.md`](ui/GETTING-STARTED.md). |
+| **Type** | The CLI below. Unchanged, and still the reference behaviour. |
+
+The UI runs the same `one-click-release.sh`; it does not reimplement anything.
+
+```bash
+oc login https://api.<your-cluster>:443 --username cluster-admin --password <pw>
+./start-release          # builds, deploys, prints the URL and a sign-in token
+```
+
+Config steps 1.5, 1.6, 1.12 and the step 3.2 image copy need the Red Hat
+internal network and so run on your laptop via `ui/deploy/ocr-local.sh`, which
+shares state with the cluster. See
+[`ui/README.md`](ui/README.md) for the architecture and the reasoning.
+
 ## Quick Start
 
 ```bash
