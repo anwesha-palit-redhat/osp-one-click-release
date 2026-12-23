@@ -378,24 +378,39 @@ function appendConsole(text) {
 // UI recognises the prompt shapes and offers buttons. Nothing is auto-answered:
 // every one of these still needs a human click.
 
+// parseApproval lives in prompt.js, loaded before this file, so it can be
+// unit-tested without a DOM.
+
 function detectPrompt() {
   const tail = consoleBuf.slice(-800);
   if (!/[:>]\s*$/.test(tail)) { hidePrompt(); return; }
 
-  // Production gate — deliberately two clicks, not one.
-  let m = tail.match(/Type exactly:\s*(start production-release [^\s\n]+)\s*\n?>\s*$/);
-  if (m) return showPrompt(`Production release gate\n\n${m[1]}`, [
-    { label: 'Approve production release', cls: 'danger', confirm: 'Click again to confirm', send: m[1] },
-  ]);
-
-  // Per-step approval phrase from ocr_confirm_action.
-  m = tail.match(/Type exactly:\s*(execute [^\n]+?)\s*\n?>\s*$/);
-  if (m) return showPrompt(`Approval required\n\n${m[1]}`, [
-    { label: 'Approve', cls: 'danger', send: m[1] },
-  ]);
+  // Approval phrases. Five places emit "Type exactly:" and the wording
+  // differs at each — ocr_confirm_action ("execute ..."),
+  // ocr_confirm_production ("start production-release ..."),
+  // biu_confirm_execute ("update base images 1.24"), and two variants in
+  // stage-runner.sh, one of which adds an "OR type s to skip" line between
+  // the phrase and the > prompt. So take whatever follows the marker rather
+  // than matching each phrase, or new prompts silently lose their button.
+  const approval = parseApproval(tail);
+  if (approval) {
+    // The production gate is the one approval that takes two clicks.
+    if (approval.production) {
+      return showPrompt(`Production release gate\n\n${approval.phrase}`, [
+        { label: 'Approve production release', cls: 'danger',
+          confirm: 'Click again to confirm', send: approval.phrase },
+      ]);
+    }
+    const buttons = [{ label: 'Approve', cls: 'danger', send: approval.phrase }];
+    if (approval.canSkip) {
+      buttons.push({ label: 'Skip this step', cls: 'ghost', send: 's' });
+      buttons.push({ label: 'Stop', cls: '', send: '' });
+    }
+    return showPrompt(`Approval required\n\n${approval.phrase}`, buttons);
+  }
 
   // Blocked-step prompt from stage-runner.sh — the most common one.
-  m = tail.match(/Type "s" to skip this (step|check) and proceed, or press Enter to (stop|abort):\s*$/);
+  let m = tail.match(/Type "s" to skip this (step|check) and proceed, or press Enter to (stop|abort):\s*$/);
   if (m) {
     return showPrompt(lastLine(tail), [
       { label: `Skip this ${m[1]}`, cls: 'ghost', send: 's' },
