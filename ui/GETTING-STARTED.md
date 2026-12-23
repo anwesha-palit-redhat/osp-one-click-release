@@ -146,7 +146,46 @@ the pod *can* reach, so it confirms the digests landed.
 
 ---
 
-## 4. Switching between the laptop and the UI
+## 4. Coming back after the cluster dies
+
+You lose nothing. The cluster is disposable; the branch is the memory.
+
+```bash
+oc login https://api.<the-new-cluster>:443 --username cluster-admin --password <pw>
+./start-release
+```
+
+The first run for a release clones `release/<version>` onto the fresh PVC, so
+the pod resumes with the same reports and the same `.state` — including the
+pinned snapshots that decide what gets released.
+
+### RELEASE.md — where you left off
+
+Every release branch carries a `RELEASE.md`, regenerated after each run from
+the reports and `.state` files, so it cannot drift from them. Read it first:
+
+```bash
+git clone -b release/1.24.5 \
+  https://github.com/anwesha-palit-redhat/osp-release-reports.git
+```
+
+It contains:
+
+- **Where things stand** — per stage: done, blocked and skipped counts, the
+  blocking step, and the latest report
+- **Pick up here** — the blocking step of each stage with its recorded reason;
+  usually the only part you need
+- **Per-stage tables** — every step with its status and detail
+- **Recent runs** — the last 25 runs, newest first, each marked `cluster` or
+  `laptop`, with the command and whether it passed, blocked, or failed
+
+The run log lives in `history.tsv` beside it: append-only and tab-separated,
+so a laptop run and a cluster run that race merge line by line on rebase
+rather than conflicting.
+
+Do not edit `RELEASE.md` — the next run overwrites it.
+
+## 5. Switching between the laptop and the UI
 
 You can move between the two at any point, mid-release, in either direction.
 They are not separate workflows — both run the same script against the same
@@ -198,7 +237,7 @@ tell you rather than guessing.
 In practice this is hard to trip: the local-only steps write `step-1-12-*` and
 `product-listing`, which nothing else touches.
 
-## 5. Every ~8 hours
+## 6. Every ~8 hours
 
 Cluster tokens expire with the cluster. Update `.env`, then:
 

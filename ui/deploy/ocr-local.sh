@@ -77,6 +77,14 @@ RC=$?
 set -e
 printf '\n→ script exited %d\n' "${RC}"
 
+# --- record the run ---------------------------------------------------------
+# Same append-only history the pod writes, so RELEASE.md shows laptop and
+# cluster runs in one timeline. Tab-separated and append-only, so a rebase
+# merges the two sides line by line.
+printf '%s\tlaptop\t%s\t%d\n' \
+  "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(printf '%s' "$*" | tr '\t' ' ')" "${RC}" \
+  >>"${WORK_DIR}/history.tsv"
+
 # --- push -------------------------------------------------------------------
 git_state add -A
 if git_state diff --cached --quiet; then

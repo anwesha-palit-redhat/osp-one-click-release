@@ -324,7 +324,8 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 		}
 		version, summary := req.Version, strings.Join(args, " ")
 		onExit = func(sess *Session) {
-			out, err := s.state.publish(version, summary)
+			_, code := sess.status()
+			out, err := s.state.publish(version, summary, code)
 			if err != nil {
 				sess.emit(Event{Type: "out", Data: "\n\n[state] publish FAILED: " + err.Error() + "\n"})
 				log.Printf("session %s: state publish failed: %v", sess.ID, err)

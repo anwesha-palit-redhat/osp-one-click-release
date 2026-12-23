@@ -187,6 +187,26 @@ func loadStatus(reportRoot, version string) []StageStatus {
 	return out
 }
 
+// parseStateFile reads a stage's .state/<stage>.state, which the scripts write
+// as KEY='value' lines — BLOCKING_STEP and BLOCKING_DETAILS are the ones worth
+// surfacing, since they are what says where a release is stuck.
+func parseStateFile(reportRoot, version, stage string) map[string]string {
+	path := filepath.Join(reportRoot, minorOf(version), version, ".state", stage+".state")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	out := map[string]string{}
+	for _, line := range strings.Split(string(data), "\n") {
+		key, value, found := strings.Cut(strings.TrimSpace(line), "=")
+		if !found {
+			continue
+		}
+		out[key] = strings.Trim(value, `'"`)
+	}
+	return out
+}
+
 // knownVersions lists release versions that already have a report directory.
 func knownVersions(reportRoot string) []string {
 	var out []string

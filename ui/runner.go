@@ -108,15 +108,19 @@ func (s *Session) pump() {
 	}
 	_ = s.tty.Close()
 
-	// Runs before the session is marked done so the hook can still emit
-	// output — state publishing reports its result into the same console.
+	// Record the code before the hook runs: publishing writes it into the
+	// release journal. done stays false until afterwards so the hook can
+	// still emit into the same console.
+	s.mu.Lock()
+	s.exitCode = code
+	s.mu.Unlock()
+
 	if s.onExit != nil {
 		s.onExit(s)
 	}
 
 	s.mu.Lock()
 	s.done = true
-	s.exitCode = code
 	s.mu.Unlock()
 
 	s.emit(Event{Type: "exit", Code: code})

@@ -116,8 +116,18 @@ func (s *StateRepo) checkout(version string) error {
 // Conflicts are NOT auto-resolved. Files like .state/stage-core-snapshot and
 // .state/user-prod-*-snapshot decide what gets released to production, and a
 // silent last-writer-wins there is precisely the failure to avoid.
-func (s *StateRepo) publish(version, summary string) (string, error) {
+func (s *StateRepo) publish(version, summary string, exit int) (string, error) {
 	branch := branchFor(version)
+
+	// The journal is written before staging so it lands in the same commit as
+	// the reports it describes.
+	rec := RunRecord{When: time.Now(), Source: "cluster", Command: summary, Exit: exit}
+	if err := appendHistory(s.Dir, rec); err != nil {
+		return "", fmt.Errorf("could not record run history: %w", err)
+	}
+	if err := writeJournal(s.Dir, version); err != nil {
+		return "", fmt.Errorf("could not write %s: %w", journalFile, err)
+	}
 
 	if out, err := s.git("add", "-A"); err != nil {
 		return out, err
