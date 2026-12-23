@@ -43,6 +43,14 @@ function renderLinks(md) {
 
 const isVersion = (v) => /^\d+\.\d+\.\d+$/.test(v);
 
+// base-image-update works on a release branch, so the patch number carries no
+// meaning there and 1.23 is accepted. The server pads it to 1.23.0 for the
+// script, which still wants X.Y.Z.
+const isMinor = (v) => /^\d+\.\d+$/.test(v);
+const stageWantsMinorOnly = (stage) => stage === 'base-image-update';
+const versionOkFor = (v, stage) =>
+  isVersion(v) || (stageWantsMinorOnly(stage) && isMinor(v));
+
 // ------------------------------------------------------------------- theme
 
 function applyTheme(name) {
@@ -136,27 +144,38 @@ async function refreshStatus() {
   const stage = CONFIG.stages.find((s) => s.name === activeStage) || { steps: [] };
   const tbody = $('steps').querySelector('tbody');
 
-  const stageActions = ['verify-stage', 'execute-stage', 'verify-all', 'run-through'];
-  const ready = isVersion(version);
-  stageActions.forEach((id) => { $(id).disabled = !ready; });
-  $('run-through').disabled = !ready
+  const minorOnly = stageWantsMinorOnly(activeStage);
+  const ready = versionOkFor(version, activeStage);
+
+  // base-image-update is a single operation, not a sequence of steps, so the
+  // stage-sequencing buttons do not apply to it.
+  $('verify-stage').disabled  = !ready;
+  $('execute-stage').disabled = !ready;
+  $('verify-all').disabled    = !ready || minorOnly;
+  $('run-through').disabled   = !ready || minorOnly
     || !CONFIG.stageOrder.includes(activeStage)
     || activeStage === 'production-release';
 
+  $('verify-stage').textContent  = minorOnly ? 'Compare base image digests' : 'Verify stage';
+  $('execute-stage').textContent = minorOnly ? 'Update base image digests' : 'Execute next blocked step';
+
   if (!ready) {
-    tbody.innerHTML = `<tr><td colspan="5" class="empty">
-      Enter a release version above (for example <strong>1.24.5</strong>) to load this stage.
-    </td></tr>`;
+    const want = minorOnly
+      ? 'a release branch above (for example <strong>1.23</strong>)'
+      : 'a release version above (for example <strong>1.24.5</strong>)';
+    tbody.innerHTML = `<tr><td colspan="5" class="empty">Enter ${want} to load this stage.</td></tr>`;
     $('report-line').textContent = '';
     $('stage-note').hidden = true;
     return;
   }
 
   let statuses = {};
-  try {
-    const all = await api(`/api/status?version=${encodeURIComponent(version)}`);
-    statuses = all.find((s) => s.stage === activeStage) || {};
-  } catch { /* no reports yet */ }
+  if (isVersion(version)) {
+    try {
+      const all = await api(`/api/status?version=${encodeURIComponent(version)}`);
+      statuses = all.find((s) => s.stage === activeStage) || {};
+    } catch { /* no reports yet */ }
+  }
   const byId = Object.fromEntries((statuses.steps || []).map((s) => [s.id, s]));
 
   const localCount = stage.steps.filter((s) => s.localOnly).length;
@@ -170,7 +189,11 @@ async function refreshStatus() {
   }
 
   if (!stage.steps.length) {
-    tbody.innerHTML = `<tr><td colspan="5" class="empty">This stage has no step list — use the buttons above.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="5" class="empty">${minorOnly
+      ? 'Base image update runs as one operation for the whole release branch, '
+        + 'independently of the other stages. Compare first, then update — '
+        + 'results appear in the console.'
+      : 'This stage has no step list — use the buttons above.'}</td></tr>`;
   } else {
     tbody.innerHTML = stage.steps.map((step) => {
       const st = byId[step.id] || {};
@@ -205,7 +228,9 @@ async function refreshStatus() {
 
 $('refresh').onclick = refreshStatus;
 $('version').addEventListener('change', () => { setHint(''); refreshStatus(); });
-$('version').addEventListener('input', () => { if (isVersion($('version').value.trim())) setHint(''); });
+$('version').addEventListener('input', () => {
+  if (versionOkFor($('version').value.trim(), activeStage)) setHint('');
+});
 
 // --------------------------------------------------------------- execution
 
@@ -221,8 +246,11 @@ async function run(req) {
   }
 
   const version = $('version').value.trim();
-  if (!isVersion(version)) {
-    setHint('Enter a release version, e.g. 1.24.5');
+  const stage = req.stage || req.through || activeStage;
+  if (!versionOkFor(version, stage)) {
+    setHint(stageWantsMinorOnly(stage)
+      ? 'Enter a release branch, e.g. 1.23'
+      : 'Enter a release version, e.g. 1.24.5');
     return;
   }
   setHint('');

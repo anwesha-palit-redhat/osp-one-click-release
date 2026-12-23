@@ -233,6 +233,12 @@ type runRequest struct {
 func (s *Server) buildArgs(req runRequest) ([]string, error) {
 	switch req.Command {
 	case "verify", "execute", "run":
+		// base-image-update acts on a release branch, so the patch number is
+		// irrelevant and 1.23 is the natural thing to type. The script still
+		// insists on X.Y.Z, so pad it here rather than changing the script.
+		if req.Stage == "base-image-update" && reMinor.MatchString(req.Version) {
+			req.Version += ".0"
+		}
 		if !reVersion.MatchString(req.Version) {
 			return nil, fmt.Errorf("invalid version")
 		}
