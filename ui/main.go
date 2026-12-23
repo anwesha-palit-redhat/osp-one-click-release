@@ -225,7 +225,13 @@ type runRequest struct {
 	Skip    string `json:"skip"`
 	Through string `json:"through"`
 	Force   bool   `json:"force"`
+	// Advisory type for config step 1.1: RHEA, RHSA or RHBA. Passed to the
+	// script as OCR_ADVISORY_TYPE rather than as a flag, so the CLI keeps its
+	// existing argument surface.
+	AdvisoryType string `json:"advisoryType"`
 }
+
+var advisoryTypes = map[string]bool{"RHEA": true, "RHSA": true, "RHBA": true}
 
 // buildArgs turns a request into argv for one-click-release.sh. Every value is
 // validated against the script's own vocabulary and passed as a separate
@@ -328,7 +334,16 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	sess, err := startSession(s.repoRoot, s.reportRoot, args, nil, onExit)
+	var extraEnv []string
+	if req.AdvisoryType != "" {
+		if !advisoryTypes[req.AdvisoryType] {
+			http.Error(w, "invalid advisory type", http.StatusBadRequest)
+			return
+		}
+		extraEnv = append(extraEnv, "OCR_ADVISORY_TYPE="+req.AdvisoryType)
+	}
+
+	sess, err := startSession(s.repoRoot, s.reportRoot, args, extraEnv, onExit)
 	if err != nil {
 		http.Error(w, "failed to start: "+err.Error(), http.StatusInternalServerError)
 		return

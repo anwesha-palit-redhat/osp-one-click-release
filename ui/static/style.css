@@ -47,6 +47,11 @@
 
 * { box-sizing: border-box; }
 
+/* Must outrank the class rules below. .app and .modal set `display`, and a
+   class selector beats the browser's own [hidden] rule — without this, the
+   app shell and the report dialog both render while still marked hidden. */
+[hidden] { display: none !important; }
+
 html, body { height: 100%; }
 
 body {
@@ -176,6 +181,34 @@ tr.local-only { opacity: .6; }
 .prompt { flex: none; border-top: 2px solid var(--warn); padding: 11px 13px; background: var(--prompt-bg); }
 .prompt-text { font-size: 12.5px; margin-bottom: 9px; color: var(--prompt-fg); white-space: pre-wrap; overflow-wrap: anywhere; }
 .prompt-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+/* ---------- report viewer ---------- */
+.modal {
+  position: fixed; inset: 0; z-index: 50;
+  background: rgba(0, 0, 0, .55);
+  display: grid; place-items: center; padding: 28px;
+}
+.modal-box {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 9px;
+  width: min(1000px, 100%); height: min(85vh, 100%);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.modal-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 11px 14px; border-bottom: 1px solid var(--line); flex: none;
+}
+.modal-head h2 { margin: 0; font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
+.modal-body {
+  flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 14px;
+  background: var(--sunken); font-size: 12.5px; line-height: 1.5;
+  white-space: pre; overflow-x: auto;
+}
+
+/* Step rows can carry an inline chooser, e.g. the advisory type on step 1.1. */
+select {
+  background: var(--sunken); color: var(--fg); border: 1px solid var(--line);
+  border-radius: 6px; padding: 3px 6px; font-size: 12px; margin-right: 5px;
+}
 
 .muted { color: var(--muted); font-size: 12px; }
 .error { color: var(--bad); font-size: 12px; margin: 0; }

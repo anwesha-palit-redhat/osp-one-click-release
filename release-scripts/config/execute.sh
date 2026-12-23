@@ -35,7 +35,23 @@ ocr_describe_action() {
 gh_content() { gh api "$1" --jq '.content' | base64 -d; }
 
 execute_1_1() {
-  gh workflow run release-new-patch.yaml --repo openshift-pipelines/hack -f "version=${MAJOR_MINOR}"
+  local advisory=${OCR_ADVISORY_TYPE:-RHEA}
+  case "${advisory}" in
+    RHEA | RHSA | RHBA) ;;
+    *)
+      printf 'Invalid OCR_ADVISORY_TYPE %q; expected RHEA, RHSA, or RHBA.\n' "${advisory}" >&2
+      return 2
+      ;;
+  esac
+  # release-new-patch.yaml cannot carry the advisory type. It reaches
+  # release-manager.yaml through workflow_call, and that input list omits
+  # advisory-type, so ADVISORY_TYPE always falls back to RHEA however the
+  # patch is dispatched. release-manager.yaml exposes the input on its own
+  # workflow_dispatch, so dispatch it directly.
+  gh workflow run release-manager.yaml --repo openshift-pipelines/hack \
+    -f 'action=new-patch' \
+    -f "version=${MAJOR_MINOR}" \
+    -f "advisory-type=${advisory}"
 }
 
 merge_head_pr() {

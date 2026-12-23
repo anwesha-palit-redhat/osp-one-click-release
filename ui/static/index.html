@@ -44,7 +44,10 @@
     <section class="pane">
       <div class="pane-head">
         <h2>Steps</h2>
-        <span id="report-line" class="muted"></span>
+        <span class="pane-head-right">
+          <span id="report-line" class="muted"></span>
+          <button id="view-report" class="ghost small" hidden>View report</button>
+        </span>
       </div>
 
       <div class="pane-body">
@@ -83,6 +86,18 @@
     </section>
 
   </main>
+
+  <!-- Report viewer. Opened from "View report", or from the path the console
+       prints at the end of a run. -->
+  <div id="report-modal" class="modal" hidden>
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2 id="report-title">Report</h2>
+        <button id="report-close" class="ghost small">Close</button>
+      </div>
+      <pre id="report-body" class="modal-body"></pre>
+    </div>
+  </div>
 </div>
 
 <script src="app.js"></script>

@@ -207,6 +207,7 @@ async function refreshStatus() {
         <td><span class="status ${esc(status)}">${esc(status)}</span></td>
         <td class="details">${esc(st.details || '')}${links ? `<div>${links}</div>` : ''}</td>
         <td class="actions">
+          ${advisoryPicker(step)}
           <button class="ghost small" data-verify="${esc(step.id)}">Verify</button>
           ${step.localOnly ? '' : `<button class="danger small" data-execute="${esc(step.id)}">Execute</button>`}
         </td>
@@ -218,13 +219,56 @@ async function refreshStatus() {
     b.onclick = () => run({ command: 'verify', stage: activeStage, step: b.dataset.verify });
   });
   tbody.querySelectorAll('[data-execute]').forEach((b) => {
-    b.onclick = () => run({ command: 'execute', stage: activeStage, step: b.dataset.execute });
+    b.onclick = () => run({
+      command: 'execute',
+      stage: activeStage,
+      step: b.dataset.execute,
+      advisoryType: $('advisory-type')?.value,
+    });
   });
 
+  currentReport = statuses.reportPath || '';
   $('report-line').textContent = statuses.reportName
-    ? `Latest report: ${statuses.reportName}`
-    : 'No report yet for this version and stage.';
+    ? statuses.reportName
+    : 'No report yet.';
+  $('view-report').hidden = !currentReport;
 }
+
+// Step 1.1 dispatches release-manager.yaml, which takes an advisory type.
+// RHEA is the workflow's own default; RHSA and RHBA are the patch cases.
+function advisoryPicker(step) {
+  if (step.id !== '1.1') return '';
+  return `<select id="advisory-type" title="Advisory type passed to release-manager.yaml">
+    <option value="RHEA">RHEA</option>
+    <option value="RHSA">RHSA</option>
+    <option value="RHBA">RHBA</option>
+  </select>`;
+}
+
+// ----------------------------------------------------------- report viewer
+
+let currentReport = '';
+
+async function openReport(path) {
+  if (!path) return;
+  $('report-title').textContent = path.split('/').pop();
+  $('report-body').textContent = 'Loading…';
+  $('report-modal').hidden = false;
+  try {
+    $('report-body').textContent = await api(`/api/report?path=${encodeURIComponent(path)}`);
+  } catch (e) {
+    $('report-body').textContent = `Could not load the report:\n${e.message}`;
+  }
+}
+
+function closeReport() { $('report-modal').hidden = true; }
+
+$('view-report').onclick = () => openReport(currentReport);
+$('report-close').onclick = closeReport;
+$('report-modal').onclick = (e) => { if (e.target === $('report-modal')) closeReport(); };
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$('report-modal').hidden) closeReport();
+});
 
 $('refresh').onclick = refreshStatus;
 $('version').addEventListener('change', () => { setHint(''); refreshStatus(); });
@@ -287,7 +331,7 @@ async function run(req) {
   es.onerror = () => { if (session) finish(-1, 'connection lost'); };
 }
 
-function finish(code, why) {
+async function finish(code, why) {
   if (session?.es) session.es.close();
   session = null;
   $('cancel').hidden = true;
@@ -296,7 +340,18 @@ function finish(code, why) {
   if (code === 0)       setStatus('ok', 'completed');
   else if (code === 10) setStatus('fail', 'blocked — a step needs action');
   else                  setStatus('fail', `exited ${code}`);
-  refreshStatus();
+
+  await refreshStatus();
+
+  // Stages without a step list (base-image-update) are not covered by the
+  // status lookup, so fall back to the path the run printed.
+  if (!currentReport) {
+    const m = consoleBuf.match(/Report written to:\s*(\S+\.md)/);
+    if (m) {
+      currentReport = m[1];
+      $('view-report').hidden = false;
+    }
+  }
 }
 
 $('cancel').onclick = async () => {

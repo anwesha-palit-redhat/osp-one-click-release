@@ -45,10 +45,16 @@ verify_1_1() {
     return "${OCR_RC_BLOCKED}"
   }
   current=$(awk '/release-tag:/ {print $2; exit}' <<<"${cfg}")
-  runs=$(gh run list --repo openshift-pipelines/hack --workflow=release-new-patch.yaml --limit 3 \
+  # Step 1.1 dispatches release-manager.yaml directly so it can set the
+  # advisory type, so look for the run there. That workflow also serves other
+  # actions, hence filtering on new-patch as well as the version — matching
+  # the newest run of any action could link something unrelated.
+  runs=$(gh run list --repo openshift-pipelines/hack --workflow=release-manager.yaml --limit 20 \
     --json status,conclusion,createdAt,displayTitle,url 2>/dev/null || printf '[]')
-  url=$(jq -r --arg mm "${MAJOR_MINOR}" '[.[] | select(.displayTitle | contains($mm))][0].url // .[0].url // empty' <<<"${runs}")
-  [[ -n "${url}" ]] && STEP_LINKS="[release-new-patch](${url})"
+  url=$(jq -r --arg mm "${MAJOR_MINOR}" \
+    '[.[] | select((.displayTitle | contains("new-patch")) and (.displayTitle | contains($mm)))][0].url // empty' \
+    <<<"${runs}")
+  [[ -n "${url}" ]] && STEP_LINKS="[release-manager new-patch](${url})"
   STEP_DETAILS="release-tag: ${current:-missing} (expected ${VERSION})"
   if [[ -n "${url}" ]]; then
     STEP_DETAILS+="; workflow $(jq -r --arg url "${url}" '.[] | select(.url==$url) | "\(.status)/\(.conclusion) at \(.createdAt)"' <<<"${runs}" | head -1)"
