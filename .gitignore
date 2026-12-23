@@ -32,3 +32,5 @@ reports/
 
 pr_list.json
 extracted_prs.txt
+# Local checkout used by ui/deploy/ocr-local.sh
+.release-state/
