@@ -1,109 +1,182 @@
-:root {
+/* Dark is the default; [data-theme="light"] on <html> flips it. Every colour
+   is a variable so the two themes stay in step. */
+:root,
+:root[data-theme="dark"] {
   --bg: #16181d;
   --panel: #1e2128;
+  --sunken: #0f1115;
   --line: #2e323c;
   --fg: #e6e8ec;
   --muted: #9aa1ae;
   --accent: #5b9dd9;
+  --accent-fg: #0f1115;
   --ok: #5fb37a;
   --warn: #d9a441;
   --bad: #d96b6b;
   --skip: #6f7682;
+  --badge-idle: #2a2e37;
+  --badge-run: #2b3b4d;
+  --badge-ok: #233528;
+  --badge-bad: #3a2626;
+  --prompt-bg: #221d12;
+  --prompt-fg: #f0e2c4;
+  --note-bg: #1b2430;
+}
+
+:root[data-theme="light"] {
+  --bg: #f5f6f8;
+  --panel: #ffffff;
+  --sunken: #fbfbfc;
+  --line: #d9dde3;
+  --fg: #1c1f24;
+  --muted: #5d6673;
+  --accent: #1f6fb2;
+  --accent-fg: #ffffff;
+  --ok: #1f7a43;
+  --warn: #8a5d00;
+  --bad: #b3261e;
+  --skip: #7a828d;
+  --badge-idle: #e8eaee;
+  --badge-run: #dceaf6;
+  --badge-ok: #e0f0e6;
+  --badge-bad: #fae4e2;
+  --prompt-bg: #fff8e6;
+  --prompt-fg: #4a3a12;
+  --note-bg: #e9f1f8;
 }
 
 * { box-sizing: border-box; }
+
+html, body { height: 100%; }
 
 body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
   font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* The app owns its own scrolling; the page itself never scrolls. */
+  overflow: hidden;
 }
 
 code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 
-/* --- login --- */
-.login { display: grid; place-items: center; min-height: 100vh; }
+a { color: var(--accent); }
+
+/* ---------- sign in ---------- */
+.login { display: grid; place-items: center; height: 100%; }
 .login-box {
   background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
   padding: 28px 32px; width: 340px; display: flex; flex-direction: column; gap: 12px;
 }
 .login-box h1 { margin: 0; font-size: 20px; }
 
-/* --- shell --- */
-header {
-  display: flex; justify-content: space-between; align-items: center; gap: 16px;
-  padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--panel);
-  flex-wrap: wrap;
-}
-header h1 { margin: 0; font-size: 16px; font-weight: 600; }
-.controls { display: flex; align-items: center; gap: 8px; }
-.controls label { color: var(--muted); }
+/* ---------- app shell ----------
+   A column: header, tabs, then panes that take the rest of the height. Only
+   the panes scroll, so the version field and tabs are always reachable. */
+.app { height: 100%; display: flex; flex-direction: column; }
 
-.tabs { display: flex; gap: 2px; padding: 0 20px; border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
+.bar {
+  display: flex; align-items: center; gap: 20px;
+  padding: 10px 18px; background: var(--panel); border-bottom: 1px solid var(--line);
+  flex: none;
+}
+.brand { font-weight: 650; font-size: 15px; white-space: nowrap; }
+
+.version-field { display: flex; align-items: center; gap: 9px; }
+.version-field label { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.version-field input {
+  width: 150px; font-size: 15px; font-weight: 600; letter-spacing: .3px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.version-field input.invalid { border-color: var(--bad); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 22%, transparent); }
+
+.bar-right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.hint { color: var(--bad); font-size: 12px; }
+
+.tabs { display: flex; gap: 2px; padding: 0 18px; background: var(--panel); border-bottom: 1px solid var(--line); flex: none; overflow-x: auto; }
 .tabs button {
   background: none; border: none; border-bottom: 2px solid transparent;
-  color: var(--muted); padding: 10px 14px; cursor: pointer; font-size: 13px;
+  color: var(--muted); padding: 9px 13px; cursor: pointer; font-size: 13px; white-space: nowrap;
 }
 .tabs button.active { color: var(--fg); border-bottom-color: var(--accent); }
 
-main { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; padding: 16px 20px; align-items: start; }
-@media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+.panes {
+  flex: 1; min-height: 0;
+  display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 14px; padding: 14px 18px;
+}
+@media (max-width: 1050px) {
+  .panes { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+}
 
-section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
+.pane {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+  display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+}
+.pane-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 9px 13px; border-bottom: 1px solid var(--line); flex: none;
+}
+.pane-head h2 { margin: 0; font-size: 13px; font-weight: 650; }
+.pane-head-right { display: flex; align-items: center; gap: 8px; }
+.pane-body { flex: 1; min-height: 0; overflow: auto; padding: 13px; }
+.console-body { display: flex; flex-direction: column; overflow: hidden; }
 
-/* --- buttons --- */
+/* ---------- controls ---------- */
 button {
-  background: var(--accent); color: #0f1115; border: none; border-radius: 6px;
+  background: var(--accent); color: var(--accent-fg); border: none; border-radius: 6px;
   padding: 7px 12px; font-size: 13px; font-weight: 600; cursor: pointer;
 }
-button:hover:not(:disabled) { filter: brightness(1.1); }
+button:hover:not(:disabled) { filter: brightness(1.08); }
 button:disabled { opacity: .45; cursor: not-allowed; }
 button.ghost { background: transparent; color: var(--fg); border: 1px solid var(--line); font-weight: 500; }
-button.danger { background: var(--bad); color: #140f0f; }
-button.small { padding: 3px 9px; font-size: 12px; }
+button.danger { background: var(--bad); color: #fff; }
+button.small { padding: 4px 9px; font-size: 12px; }
+button.icon { min-width: 58px; }
 
 .stage-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 
-input, select {
-  background: #14161b; color: var(--fg); border: 1px solid var(--line);
+input {
+  background: var(--sunken); color: var(--fg); border: 1px solid var(--line);
   border-radius: 6px; padding: 7px 9px; font-size: 13px;
 }
+input:focus { outline: none; border-color: var(--accent); }
 
-/* --- step table --- */
+/* ---------- step table ---------- */
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
-th { text-align: left; color: var(--muted); font-weight: 500; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+th { text-align: left; color: var(--muted); font-weight: 500; padding: 6px 8px; border-bottom: 1px solid var(--line); position: sticky; top: -13px; background: var(--panel); }
 td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
-td.details { color: var(--muted); font-size: 12px; max-width: 320px; overflow-wrap: anywhere; }
-tr.local-only { opacity: .62; }
+td.details { color: var(--muted); font-size: 12px; max-width: 300px; overflow-wrap: anywhere; }
+td.actions { white-space: nowrap; }
+td.actions button + button { margin-left: 5px; }
+tr.local-only { opacity: .6; }
 
-.status { font-weight: 600; font-size: 12px; }
+.status { font-weight: 650; font-size: 12px; }
 .status.DONE, .status.SUCCEEDED, .status.OK { color: var(--ok); }
 .status.BLOCKED, .status.FAILED { color: var(--bad); }
 .status.PENDING, .status.WAITING { color: var(--warn); }
 .status.SKIPPED, .status.UNKNOWN { color: var(--skip); }
 
-.tag { font-size: 11px; border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; color: var(--muted); margin-left: 6px; }
+.tag { font-size: 11px; border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; color: var(--muted); margin-left: 6px; white-space: nowrap; }
 
-/* --- console --- */
-.console-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
-#console-title { font-weight: 600; }
+.empty { color: var(--muted); text-align: center; padding: 28px 10px; font-size: 13px; }
+
+/* ---------- console ---------- */
 #console {
-  background: #0f1115; border: 1px solid var(--line); border-radius: 6px;
-  padding: 10px; height: 460px; overflow: auto; margin: 0;
+  flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 11px;
+  background: var(--sunken); border-bottom: 1px solid var(--line);
   white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.45;
 }
-.badge { font-size: 11px; border-radius: 4px; padding: 2px 7px; font-weight: 600; }
-.badge.idle { background: #2a2e37; color: var(--muted); }
-.badge.running { background: #2b3b4d; color: var(--accent); }
-.badge.ok { background: #233528; color: var(--ok); }
-.badge.fail { background: #3a2626; color: var(--bad); }
+.badge { font-size: 11px; border-radius: 4px; padding: 2px 7px; font-weight: 650; }
+.badge.idle { background: var(--badge-idle); color: var(--muted); }
+.badge.running { background: var(--badge-run); color: var(--accent); }
+.badge.ok { background: var(--badge-ok); color: var(--ok); }
+.badge.fail { background: var(--badge-bad); color: var(--bad); }
 
-/* --- prompt --- */
-.prompt { margin-top: 10px; border: 1px solid var(--warn); border-radius: 6px; padding: 10px; background: #221d12; }
-.prompt-text { font-size: 12.5px; margin-bottom: 8px; color: #f0e2c4; white-space: pre-wrap; overflow-wrap: anywhere; }
+.prompt { flex: none; border-top: 2px solid var(--warn); padding: 11px 13px; background: var(--prompt-bg); }
+.prompt-text { font-size: 12.5px; margin-bottom: 9px; color: var(--prompt-fg); white-space: pre-wrap; overflow-wrap: anywhere; }
 .prompt-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
 .muted { color: var(--muted); font-size: 12px; }
 .error { color: var(--bad); font-size: 12px; margin: 0; }
-.note { background: #1b2430; border-left: 3px solid var(--accent); padding: 8px 10px; font-size: 12.5px; margin: 0 0 12px; border-radius: 0 4px 4px 0; }
+.note { background: var(--note-bg); border-left: 3px solid var(--accent); padding: 8px 10px; font-size: 12.5px; margin: 0 0 12px; border-radius: 0 4px 4px 0; }

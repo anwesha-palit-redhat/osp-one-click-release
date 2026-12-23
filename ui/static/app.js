@@ -4,8 +4,9 @@ const $ = (id) => document.getElementById(id);
 
 let CONFIG = { stages: [], stageOrder: [] };
 let activeStage = 'config';
-let session = null;   // { id, es }
+let session = null;
 let consoleBuf = '';
+let authed = false;   // set once boot() succeeds
 
 // ---------------------------------------------------------------- utilities
 
@@ -15,40 +16,58 @@ async function api(path, opts = {}) {
     headers: { 'Content-Type': 'application/json' },
     ...opts,
   });
-  if (res.status === 401) { showLogin(); throw new Error('unauthorized'); }
-  if (!res.ok) throw new Error(await res.text());
+  // Only reload once we have been signed in — a 401 on the very first call
+  // just means no cookie yet, and reloading on that would loop forever.
+  if (res.status === 401) {
+    if (authed) location.reload();
+    throw new Error('unauthorized');
+  }
+  if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
   const ct = res.headers.get('content-type') || '';
   return ct.includes('json') ? res.json() : res.text();
 }
 
-// Scripts colour their output via OCR_* escape codes and run under a real PTY,
-// so ANSI sequences arrive even with NO_COLOR set. Strip them for display.
+// Scripts colour their output and run under a real PTY, so ANSI sequences
+// arrive even with NO_COLOR set. Strip them for display.
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
 const stripAnsi = (s) => s.replace(ANSI, '').replace(/\r(?!\n)/g, '\n');
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-// Render the markdown links the reports emit, e.g. [#123](https://...).
 function renderLinks(md) {
   if (!md || md === '—') return '';
   return esc(md).replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g,
     (_, text, href) => `<a href="${href}" target="_blank" rel="noopener">${text}</a>`);
 }
 
-// ------------------------------------------------------------------- login
+const isVersion = (v) => /^\d+\.\d+\.\d+$/.test(v);
 
-function showLogin() {
-  $('login').hidden = false;
-  $('app').hidden = true;
+// ------------------------------------------------------------------- theme
+
+function applyTheme(name) {
+  document.documentElement.dataset.theme = name;
+  // The button names the theme you would switch *to*.
+  $('theme').textContent = name === 'dark' ? 'Light' : 'Dark';
+  localStorage.setItem('ocr-theme', name);
 }
+
+// Saved choice wins; otherwise follow the OS. Applied before first paint of
+// the app so there is no flash of the wrong theme.
+applyTheme(localStorage.getItem('ocr-theme')
+  || (window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark'));
+
+$('theme').onclick = () =>
+  applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+
+// ------------------------------------------------------------------- login
 
 $('login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const err = $('login-error');
   err.hidden = true;
   try {
-    // Trim here too: the token is copied out of a terminal and a trailing
+    // Trimmed because the token is copied out of a terminal and a trailing
     // newline is the usual reason a correct token appears to be rejected.
     const token = $('token').value.trim();
     const res = await fetch('/api/login', {
@@ -57,12 +76,11 @@ $('login-form').addEventListener('submit', async (e) => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ token }),
     });
-    if (res.status === 401) throw new Error('Invalid token.');
+    if (res.status === 401) throw new Error('That token was not accepted.');
     if (!res.ok) throw new Error(`Sign-in failed (HTTP ${res.status}).`);
-    $('token').value = '';
     await boot();
-  } catch (e) {
-    err.textContent = e.message || 'Sign-in failed.';
+  } catch (e2) {
+    err.textContent = e2.message || 'Sign-in failed.';
     err.hidden = false;
   }
 });
@@ -71,15 +89,20 @@ $('login-form').addEventListener('submit', async (e) => {
 
 async function boot() {
   CONFIG = await api('/api/config');
-  $('login').hidden = true;
+  authed = true;
+
+  // Remove the sign-in screen outright rather than hiding it, so nothing of
+  // it can affect layout or be tabbed into.
+  $('login')?.remove();
   $('app').hidden = false;
 
-  const versions = await api('/api/versions');
+  const versions = await api('/api/versions').catch(() => []);
   $('versions').innerHTML = versions.map((v) => `<option value="${esc(v)}">`).join('');
   if (!$('version').value && versions.length) $('version').value = versions[0];
 
   renderTabs();
   await refreshStatus();
+  if (!$('version').value) $('version').focus();
 }
 
 function renderTabs() {
@@ -93,31 +116,61 @@ function renderTabs() {
 
 // ------------------------------------------------------------------ status
 
+function setHint(msg) {
+  const hint = $('hint');
+  const field = $('version');
+  if (!msg) {
+    hint.hidden = true;
+    field.classList.remove('invalid');
+    return;
+  }
+  hint.textContent = msg;
+  hint.hidden = false;
+  field.classList.add('invalid');
+  field.focus();
+  field.select();
+}
+
 async function refreshStatus() {
   const version = $('version').value.trim();
   const stage = CONFIG.stages.find((s) => s.name === activeStage) || { steps: [] };
+  const tbody = $('steps').querySelector('tbody');
 
-  let statuses = [];
-  if (/^\d+\.\d+\.\d+$/.test(version)) {
-    try {
-      const all = await api(`/api/status?version=${encodeURIComponent(version)}`);
-      statuses = all.find((s) => s.stage === activeStage) || {};
-    } catch { /* no reports yet */ }
+  const stageActions = ['verify-stage', 'execute-stage', 'verify-all', 'run-through'];
+  const ready = isVersion(version);
+  stageActions.forEach((id) => { $(id).disabled = !ready; });
+  $('run-through').disabled = !ready
+    || !CONFIG.stageOrder.includes(activeStage)
+    || activeStage === 'production-release';
+
+  if (!ready) {
+    tbody.innerHTML = `<tr><td colspan="5" class="empty">
+      Enter a release version above (for example <strong>1.24.5</strong>) to load this stage.
+    </td></tr>`;
+    $('report-line').textContent = '';
+    $('stage-note').hidden = true;
+    return;
   }
+
+  let statuses = {};
+  try {
+    const all = await api(`/api/status?version=${encodeURIComponent(version)}`);
+    statuses = all.find((s) => s.stage === activeStage) || {};
+  } catch { /* no reports yet */ }
   const byId = Object.fromEntries((statuses.steps || []).map((s) => [s.id, s]));
 
   const localCount = stage.steps.filter((s) => s.localOnly).length;
   const note = $('stage-note');
   if (localCount) {
     note.hidden = false;
-    note.textContent = `${localCount} step(s) in this stage reach gitlab.cee.redhat.com, which this cluster cannot resolve. Run those from your laptop; they are greyed out below.`;
+    note.textContent = `${localCount} step(s) here read gitlab.cee.redhat.com, which this cluster cannot resolve. `
+      + `Run them from your laptop with ui/deploy/ocr-local.sh — they are greyed out below.`;
   } else {
     note.hidden = true;
   }
 
-  const tbody = $('steps').querySelector('tbody');
   if (!stage.steps.length) {
-    tbody.innerHTML = `<tr><td colspan="5" class="muted">This stage has no step list — use the stage buttons above.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="5" class="empty">This stage has no step list — use the buttons above.</td></tr>`;
   } else {
     tbody.innerHTML = stage.steps.map((step) => {
       const st = byId[step.id] || {};
@@ -130,7 +183,7 @@ async function refreshStatus() {
         <td>${esc(step.title)}${tags}</td>
         <td><span class="status ${esc(status)}">${esc(status)}</span></td>
         <td class="details">${esc(st.details || '')}${links ? `<div>${links}</div>` : ''}</td>
-        <td>
+        <td class="actions">
           <button class="ghost small" data-verify="${esc(step.id)}">Verify</button>
           ${step.localOnly ? '' : `<button class="danger small" data-execute="${esc(step.id)}">Execute</button>`}
         </td>
@@ -148,38 +201,43 @@ async function refreshStatus() {
   $('report-line').textContent = statuses.reportName
     ? `Latest report: ${statuses.reportName}`
     : 'No report yet for this version and stage.';
-
-  // run mode refuses production-release and base-image-update
-  $('run-through').disabled = !CONFIG.stageOrder.includes(activeStage) || activeStage === 'production-release';
 }
 
 $('refresh').onclick = refreshStatus;
-$('version').onchange = refreshStatus;
+$('version').addEventListener('change', () => { setHint(''); refreshStatus(); });
+$('version').addEventListener('input', () => { if (isVersion($('version').value.trim())) setHint(''); });
 
 // --------------------------------------------------------------- execution
 
-$('verify-stage').onclick   = () => run({ command: 'verify', stage: activeStage });
-$('verify-all').onclick     = () => run({ command: 'verify' });
-$('execute-stage').onclick  = () => run({ command: 'execute', stage: activeStage });
-$('run-through').onclick    = () => run({ command: 'run', through: activeStage });
+$('verify-stage').onclick  = () => run({ command: 'verify', stage: activeStage });
+$('verify-all').onclick    = () => run({ command: 'verify' });
+$('execute-stage').onclick = () => run({ command: 'execute', stage: activeStage });
+$('run-through').onclick   = () => run({ command: 'run', through: activeStage });
 
 async function run(req) {
-  if (session) { alert('A run is already in progress. Cancel it or wait for it to finish.'); return; }
+  if (session) {
+    appendConsole('\n[a run is already in progress — cancel it or wait]\n');
+    return;
+  }
 
   const version = $('version').value.trim();
-  if (!/^\d+\.\d+\.\d+$/.test(version)) { alert('Enter a release version like 1.24.5'); return; }
+  if (!isVersion(version)) {
+    setHint('Enter a release version, e.g. 1.24.5');
+    return;
+  }
+  setHint('');
 
   consoleBuf = '';
   $('console').textContent = '';
   hidePrompt();
-  setStatus('running', `${req.command} ${version}${req.stage ? ' ' + req.stage : ''}${req.step ? ' ' + req.step : ''}`);
+  setStatus('running', 'running');
 
   let started;
   try {
     started = await api('/api/run', { method: 'POST', body: JSON.stringify({ ...req, version }) });
   } catch (e) {
     setStatus('fail', 'failed to start');
-    appendConsole(`\nCould not start: ${e.message}\n`);
+    appendConsole(`Could not start:\n${e.message}\n`);
     return;
   }
 
@@ -189,7 +247,6 @@ async function run(req) {
 
   const es = new EventSource(`/api/stream?id=${encodeURIComponent(started.id)}`);
   session.es = es;
-
   es.onmessage = (m) => {
     const ev = JSON.parse(m.data);
     if (ev.type === 'out') {
@@ -215,8 +272,7 @@ function finish(code, why) {
 }
 
 $('cancel').onclick = async () => {
-  if (!session) return;
-  await api(`/api/cancel?id=${encodeURIComponent(session.id)}`, { method: 'POST' });
+  if (session) await api(`/api/cancel?id=${encodeURIComponent(session.id)}`, { method: 'POST' });
 };
 
 function setStatus(kind, text) {
@@ -255,18 +311,15 @@ function detectPrompt() {
     { label: 'Approve', cls: 'danger', send: m[1] },
   ]);
 
-  // Blocked-step prompt from stage-runner.sh (lines 62, 77, 328, 437). This is
-  // the one you meet most often, so it gets explicit buttons rather than a box.
+  // Blocked-step prompt from stage-runner.sh — the most common one.
   m = tail.match(/Type "s" to skip this (step|check) and proceed, or press Enter to (stop|abort):\s*$/);
   if (m) {
-    const stopWord = m[2] === 'abort' ? 'Abort' : 'Stop';
     return showPrompt(lastLine(tail), [
       { label: `Skip this ${m[1]}`, cls: 'ghost', send: 's' },
-      { label: stopWord, cls: '', send: '' },
+      { label: m[2] === 'abort' ? 'Abort' : 'Stop', cls: '', send: '' },
     ]);
   }
 
-  // yes/no confirmations.
   if (/\(yes\/no\):\s*$/.test(tail)) {
     return showPrompt(lastLine(tail), [
       { label: 'Yes', cls: 'danger', send: 'yes' },
@@ -274,7 +327,6 @@ function detectPrompt() {
     ]);
   }
 
-  // Release date.
   if (/release date \(YYYY-MM-DD\):\s*$/.test(tail)) {
     return showPrompt(lastLine(tail), [], { type: 'date', label: 'Submit date' });
   }
@@ -284,10 +336,9 @@ function detectPrompt() {
   if (m) {
     return showPrompt(lastLine(tail), [
       { label: `Use ${m[2]}`, cls: '', send: '' },   // bare newline accepts the default
-    ], { type: 'text', label: 'Use this value instead' });
+    ], { type: 'text', label: 'Use this instead' });
   }
 
-  // base-image-update rewrite confirmation.
   if (/Type yes to rewrite[\s\S]*>\s*$/.test(tail)) {
     return showPrompt('Rewrite mismatched image names for this run?', [
       { label: 'Yes, rewrite', cls: 'danger', send: 'yes' },
@@ -295,7 +346,6 @@ function detectPrompt() {
     ]);
   }
 
-  // Anything else that ends in a prompt: free text.
   if (/[^\n]{3,}:\s*$/.test(tail)) {
     return showPrompt(lastLine(tail), [], { type: 'text', label: 'Send' });
   }
@@ -334,6 +384,7 @@ function showPrompt(text, buttons, input) {
     go.onclick = () => send(field.value);
     field.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); send(field.value); } };
     box.append(field, go);
+    field.focus();
   }
 }
 
@@ -348,5 +399,5 @@ async function send(text) {
   await api('/api/input', { method: 'POST', body: JSON.stringify({ id: session.id, text }) });
 }
 
-// Try an existing cookie first; fall back to the login form.
-boot().catch(showLogin);
+// An existing cookie signs you straight in; otherwise the form stays up.
+boot().catch(() => { $('app').hidden = true; });

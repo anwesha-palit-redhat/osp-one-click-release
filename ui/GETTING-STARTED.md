@@ -146,7 +146,59 @@ the pod *can* reach, so it confirms the digests landed.
 
 ---
 
-## 4. Every ~8 hours
+## 4. Switching between the laptop and the UI
+
+You can move between the two at any point, mid-release, in either direction.
+They are not separate workflows — both run the same script against the same
+state branch.
+
+```
+             push                              push
+  laptop  ─────────▶  release/1.24.5  ◀─────────  pod
+  ocr-local.sh           (private repo)        the UI
+             pull                              pull
+```
+
+The pod pulls the branch before every run and pushes after it. `ocr-local.sh`
+does the same around a local invocation. So whichever side you use next picks
+up what the other did.
+
+**UI → laptop.** Just run the command. The wrapper pulls first:
+
+```bash
+./ui/deploy/ocr-local.sh verify 1.24.5 --stage config --step 1.5
+```
+
+**Laptop → UI.** Nothing to do. Click **Refresh** in the UI, or just start the
+next run — the pod pulls the branch before it begins.
+
+**Reading the state directly**, without running anything:
+
+```bash
+git clone https://github.com/anwesha-palit-redhat/osp-release-reports.git
+cd osp-release-reports && git checkout release/1.24.5
+```
+
+### Which side should run what
+
+| | Where |
+|---|---|
+| config 1.5, 1.6, 1.12 | **laptop** — need `gitlab.cee.redhat.com` |
+| the step 3.2 copy script | **laptop** — needs VPN and the internal registry |
+| everything else | **either**, and the UI is easier |
+
+### The one rule
+
+Do not run the same release on both sides at once. Both push to the same
+branch, and a conflict in `.state` is not auto-resolved — by design, because
+`.state/stage-core-snapshot` and the `user-prod-*-snapshot` files decide what
+gets released to production. If you do hit a conflict, both sides stop and
+tell you rather than guessing.
+
+In practice this is hard to trip: the local-only steps write `step-1-12-*` and
+`product-listing`, which nothing else touches.
+
+## 5. Every ~8 hours
 
 Cluster tokens expire with the cluster. Update `.env`, then:
 

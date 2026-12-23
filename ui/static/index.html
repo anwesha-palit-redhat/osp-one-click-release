@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,60 +8,80 @@
 </head>
 <body>
 
+<!-- Sign in. Removed from the DOM entirely once authenticated. -->
 <div id="login" class="login">
   <form id="login-form" class="login-box">
     <h1>OSP Release</h1>
-    <p class="muted">Paste the API token printed by <code>deploy.sh</code>.</p>
+    <p class="muted">Paste the API token printed by <code>start-release</code>.</p>
     <input id="token" type="password" placeholder="API token" autocomplete="current-password" required>
     <button type="submit">Sign in</button>
-    <p id="login-error" class="error" hidden>Invalid token.</p>
+    <p id="login-error" class="error" hidden></p>
   </form>
 </div>
 
-<div id="app" hidden>
-  <header>
-    <h1>OSP One-Click Release</h1>
-    <div class="controls">
-      <label for="version">Release</label>
-      <input id="version" list="versions" placeholder="1.24.5" size="10">
+<div id="app" class="app" hidden>
+
+  <header class="bar">
+    <div class="brand">OSP Release</div>
+
+    <div class="version-field">
+      <label for="version">Release version</label>
+      <input id="version" list="versions" placeholder="e.g. 1.24.5" autocomplete="off" spellcheck="false">
       <datalist id="versions"></datalist>
-      <button id="refresh" class="ghost">Refresh status</button>
+    </div>
+
+    <div class="bar-right">
+      <span id="hint" class="hint" hidden></span>
+      <button id="refresh" class="ghost small">Refresh</button>
+      <button id="theme" class="ghost small icon" title="Switch between light and dark">Light</button>
     </div>
   </header>
 
   <nav id="tabs" class="tabs"></nav>
 
-  <main>
-    <section id="stage-panel">
-      <div class="stage-actions">
-        <button id="verify-stage">Verify stage</button>
-        <button id="verify-all" class="ghost">Verify config + build + image-copy</button>
-        <button id="execute-stage" class="danger">Execute next blocked step</button>
-        <button id="run-through" class="ghost">Run through this stage</button>
+  <main class="panes">
+
+    <section class="pane">
+      <div class="pane-head">
+        <h2>Steps</h2>
+        <span id="report-line" class="muted"></span>
       </div>
-      <p id="stage-note" class="note" hidden></p>
-      <table id="steps">
-        <thead>
-          <tr><th>Step</th><th>Title</th><th>Status</th><th>Details</th><th></th></tr>
-        </thead>
-        <tbody></tbody>
-      </table>
-      <p id="report-line" class="muted"></p>
+
+      <div class="pane-body">
+        <div class="stage-actions">
+          <button id="verify-stage">Verify stage</button>
+          <button id="execute-stage" class="danger">Execute next blocked step</button>
+          <button id="verify-all" class="ghost">Verify all</button>
+          <button id="run-through" class="ghost">Run through stage</button>
+        </div>
+        <p id="stage-note" class="note" hidden></p>
+        <table id="steps">
+          <thead>
+            <tr><th>Step</th><th>Title</th><th>Status</th><th>Details</th><th></th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
     </section>
 
-    <section id="console-panel">
-      <div class="console-head">
-        <span id="console-title">Console</span>
-        <span id="console-status" class="badge idle">idle</span>
-        <button id="cancel" class="ghost small" hidden>Cancel</button>
+    <section class="pane">
+      <div class="pane-head">
+        <h2>Console</h2>
+        <span class="pane-head-right">
+          <span id="console-status" class="badge idle">idle</span>
+          <button id="cancel" class="ghost small" hidden>Cancel</button>
+        </span>
       </div>
-      <pre id="console"></pre>
 
-      <div id="prompt" class="prompt" hidden>
-        <div id="prompt-text" class="prompt-text"></div>
-        <div id="prompt-actions" class="prompt-actions"></div>
+      <div class="pane-body console-body">
+        <pre id="console"></pre>
+        <div id="prompt" class="prompt" hidden>
+          <div id="prompt-text" class="prompt-text"></div>
+          <div id="prompt-actions" class="prompt-actions"></div>
+        </div>
       </div>
     </section>
+
   </main>
 </div>
 
