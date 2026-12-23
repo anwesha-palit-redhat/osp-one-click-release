@@ -128,7 +128,7 @@ ocr_describe_action() {
     4.2) printf 'Create the CDN production Release CR after the core production release has succeeded.\n' ;;
     4.3) printf 'Show the latest bundle snapshot. If it does not match the stored snapshot, ask for the snapshot to use, then create the bundle production Release CR.\n' ;;
     4.4) printf 'Show each latest index snapshot. If one does not match its stored snapshot, ask for the snapshot to use, then create index production Release CRs.\n' ;;
-    4.5) printf 'Create lightweight git tags on each component repo release branch HEAD as defined in components.json.\n' ;;
+    4.5) printf 'Create lightweight git tags on the release-v%s.x HEAD of each openshift-pipelines component repo listed in components.json.\n' "${MAJOR_MINOR}" ;;
   esac
 }
 
@@ -498,38 +498,39 @@ execute_4_5() {
   local skipped=0
 
   while IFS= read -r component; do
-    local upstream branch sha
-    upstream=$(jq -r ".\"${MAJOR_MINOR}\".\"${component}\".upstream" "${components_file}")
-    branch=$(jq -r ".\"${MAJOR_MINOR}\".\"${component}\".branch" "${components_file}")
+    local repo branch sha
+    # Tags go on the downstream repo, not the upstream listed in components.json.
+    repo=$(ocr_downstream_repo "${component}")
+    branch=$(ocr_downstream_branch)
 
-    printf '  Tagging %s (branch: %s)...\n' "${upstream}" "${branch}"
+    printf '  Tagging %s (branch: %s)...\n' "${repo}" "${branch}"
 
     # Get HEAD SHA of the release branch
-    sha=$(gh api "repos/${upstream}/git/ref/heads/${branch}" --jq '.object.sha' 2>/dev/null)
+    sha=$(gh api "repos/${repo}/git/ref/heads/${branch}" --jq '.object.sha' 2>/dev/null)
     if [[ -z "${sha}" ]]; then
-      printf '    ⚠ Could not resolve branch %s on %s — skipping\n' "${branch}" "${upstream}" >&2
-      ((failed++))
+      printf '    ⚠ Could not resolve branch %s on %s — skipping\n' "${branch}" "${repo}" >&2
+      failed=$((failed + 1))
       continue
     fi
 
     # Create lightweight tag
     local response
-    response=$(gh api "repos/${upstream}/git/refs" \
+    response=$(gh api "repos/${repo}/git/refs" \
       --method POST \
       -f ref="refs/tags/${VERSION}" \
       -f sha="${sha}" 2>&1) || {
       if echo "${response}" | grep -q "Reference already exists"; then
-        printf '    ✓ Tag %s already exists on %s\n' "${VERSION}" "${upstream}"
-        ((skipped++))
+        printf '    ✓ Tag %s already exists on %s\n' "${VERSION}" "${repo}"
+        skipped=$((skipped + 1))
       else
-        printf '    ✗ Failed to tag %s: %s\n' "${upstream}" "${response}" >&2
-        ((failed++))
+        printf '    ✗ Failed to tag %s: %s\n' "${repo}" "${response}" >&2
+        failed=$((failed + 1))
       fi
       continue
     }
 
-    printf '    ✓ Tagged %s at %s\n' "${upstream}" "${sha:0:12}"
-    ((tagged++))
+    printf '    ✓ Tagged %s at %s\n' "${repo}" "${sha:0:12}"
+    tagged=$((tagged + 1))
   done <<< "${component_names}"
 
   printf '\n  Summary: %d tagged, %d already existed, %d failed\n' "${tagged}" "${skipped}" "${failed}"

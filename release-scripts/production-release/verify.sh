@@ -249,12 +249,12 @@ verify_4_5() {
   local total=0 found=0
 
   while IFS= read -r component; do
-    local upstream
-    upstream=$(jq -r ".\"${MAJOR_MINOR}\".\"${component}\".upstream" "${components_file}")
+    local repo
+    repo=$(ocr_downstream_repo "${component}")
 
-    ((total++))
-    if gh api "repos/${upstream}/git/ref/tags/${VERSION}" &>/dev/null; then
-      ((found++))
+    total=$((total + 1))
+    if gh api "repos/${repo}/git/ref/tags/${VERSION}" &>/dev/null; then
+      found=$((found + 1))
     fi
   done <<< "${component_names}"
 

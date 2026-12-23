@@ -74,6 +74,20 @@ ocr_repo_root() {
   (cd "${lib_dir}/../.." && pwd)
 }
 
+# Downstream GitHub repository for a components.json component key. The keys in
+# release-scripts/common/components.json match the repository names under the
+# openshift-pipelines org; the "upstream" field in that file is the upstream
+# project (for example tektoncd/operator) and must not be used for downstream
+# operations such as tagging.
+ocr_downstream_repo() {
+  printf 'openshift-pipelines/%s\n' "${1:?component name required}"
+}
+
+# Downstream release branch for a minor (defaults to the current MAJOR_MINOR).
+ocr_downstream_branch() {
+  printf 'release-v%s.x\n' "${1:-${MAJOR_MINOR:?MAJOR_MINOR not set}}"
+}
+
 ocr_validate_version() {
   local version=${1:-}
   [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
